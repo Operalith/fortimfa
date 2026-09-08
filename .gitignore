@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+bin/
+coverage.out
+/fortimfa
+/server
+*.log
+.DS_Store

@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fortimfa
+          POSTGRES_PASSWORD: fortimfa-ci-password
+          POSTGRES_DB: fortimfa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fortimfa -d fortimfa"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://fortimfa:fortimfa-ci-password@127.0.0.1:5432/fortimfa?sslmode=disable
+      TEST_REDIS_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Formatting
+        run: test -z "$(gofmt -l cmd internal migrations)"
+      - name: Vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+      - name: Build
+        run: go build ./cmd/fortimfa
+      - name: Container build
+        run: docker build -t fortimfa:ci .

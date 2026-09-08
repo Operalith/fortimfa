@@ -1,0 +1,10 @@
+DROP FUNCTION IF EXISTS set_updated_at CASCADE;
+DROP TABLE IF EXISTS audit_logs;
+DROP TABLE IF EXISTS notification_messages;
+DROP TABLE IF EXISTS otp_transactions;
+DROP TABLE IF EXISTS admin_users;
+DROP TABLE IF EXISTS radius_clients;
+DROP TABLE IF EXISTS telegram_links;
+DROP TABLE IF EXISTS user_contacts;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS directory_sources;

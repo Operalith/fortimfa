@@ -1,0 +1,15 @@
+DROP TRIGGER IF EXISTS trg_mfa_credentials_updated_at ON mfa_credentials;
+DROP TABLE IF EXISTS authentication_events;
+DROP TABLE IF EXISTS web_sessions;
+DROP TABLE IF EXISTS recovery_codes;
+DROP TABLE IF EXISTS mfa_credentials;
+ALTER TABLE directory_sources DROP CONSTRAINT IF EXISTS chk_directory_sources_tls_mode;
+ALTER TABLE directory_sources DROP COLUMN IF EXISTS connect_timeout_seconds;
+ALTER TABLE directory_sources DROP COLUMN IF EXISTS ca_certificate_pem;
+ALTER TABLE directory_sources DROP COLUMN IF EXISTS tls_mode;
+ALTER TABLE directory_sources DROP COLUMN IF EXISTS bind_password_ciphertext;
+ALTER TABLE radius_clients DROP COLUMN IF EXISTS description;
+ALTER TABLE radius_clients DROP COLUMN IF EXISTS shared_secret_ciphertext;
+ALTER TABLE users DROP COLUMN IF EXISTS locked_until;
+ALTER TABLE users DROP COLUMN IF EXISTS failed_attempts;
+ALTER TABLE users DROP COLUMN IF EXISTS local_password_hash;
