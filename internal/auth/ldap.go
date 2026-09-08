@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"github.com/Operalith/fortimfa/internal/store"
+	"github.com/go-ldap/ldap/v3"
 )
 
 func (s *Service) authenticateLDAP(ctx context.Context, source store.DirectorySource, username, password string) bool {
