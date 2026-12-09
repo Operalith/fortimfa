@@ -3,7 +3,7 @@ services:
     ports: !reset []
 
   eap-test:
-    image: golang:1.25.13-bookworm
+    image: golang:1.26.12-bookworm
     working_dir: /src
     entrypoint: ["sh", "-ec"]
     command:

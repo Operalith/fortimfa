@@ -113,7 +113,7 @@ Read the [security model](docs/security.md), [deployment guide](docs/deployment.
 
 ## Development
 
-Go 1.25.13 or newer in the 1.25 release line is required; earlier 1.25 patch releases contain standard-library vulnerabilities that affect the HTTP/template/TLS paths used here.
+Use Go 1.26.12 or newer. The Docker and CI builds use the version pinned in this repository.
 
 ```bash
 make check

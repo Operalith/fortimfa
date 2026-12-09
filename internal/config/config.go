@@ -57,6 +57,7 @@ type RadiusConfig struct {
 	Address                     string
 	PasswordDelimiter           string
 	RequireMessageAuthenticator bool
+	PilotUsername               string
 }
 
 // LogConfig contains logger settings.
@@ -119,6 +120,7 @@ func Load() (Config, error) {
 			Address:                     getEnv("RADIUS_ADDR", ":1812"),
 			PasswordDelimiter:           getEnv("RADIUS_PASSWORD_DELIMITER", ","),
 			RequireMessageAuthenticator: getEnvAsBool("RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR", false),
+			PilotUsername:               strings.TrimSpace(os.Getenv("RADIUS_PILOT_USERNAME")),
 		},
 		Log: LogConfig{
 			Level: strings.ToLower(getEnv("LOG_LEVEL", "info")),

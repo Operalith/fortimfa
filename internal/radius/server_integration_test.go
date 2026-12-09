@@ -85,7 +85,9 @@ func TestRADIUSAccessAcceptRejectAndReplay(t *testing.T) {
 	defer pool.Exec(ctx, `DELETE FROM radius_clients WHERE id=$1`, client.ID)
 	metrics := &observability.Metrics{}
 	service := auth.New(repository, redisClient, cipher, manager, config.AuthConfig{MaxFailedAttempts: 20, LockoutDuration: time.Minute, RateLimitPerMinute: 100}, slog.New(slog.NewTextHandler(os.Stderr, nil)), metrics)
-	server := radiusserver.New(listenAddress, ",", eapAddress != "", repository, cipher, service, slog.New(slog.NewTextHandler(os.Stderr, nil)), metrics)
+	server := radiusserver.New(config.RadiusConfig{
+		Address: listenAddress, PasswordDelimiter: ",", RequireMessageAuthenticator: eapAddress != "", PilotUsername: username,
+	}, repository, cipher, service, slog.New(slog.NewTextHandler(os.Stderr, nil)), metrics)
 	conn, err := net.ListenPacket("udp", listenAddress)
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +104,9 @@ func TestRADIUSAccessAcceptRejectAndReplay(t *testing.T) {
 		testEAPPAP(t, repository, user.ID, eapAddress, username, password, secret)
 		return
 	}
-	exchange := func(combined string, sign bool) radius.Code {
+	exchange := func(userName, combined string, sign bool) radius.Code {
 		packet := radius.New(radius.CodeAccessRequest, []byte(shared))
-		_ = rfc2865.UserName_SetString(packet, username)
+		_ = rfc2865.UserName_SetString(packet, userName)
 		_ = rfc2865.UserPassword_SetString(packet, combined)
 		if sign {
 			_ = rfc2869.MessageAuthenticator_Set(packet, make([]byte, md5.Size))
@@ -125,13 +127,16 @@ func TestRADIUSAccessAcceptRejectAndReplay(t *testing.T) {
 		return response.Code
 	}
 	code, _ := totp.GenerateCode(secret, time.Now())
-	if got := exchange(password+","+code, true); got != radius.CodeAccessAccept {
+	if got := exchange(username+"-other", password+","+code, true); got != radius.CodeAccessReject || metrics.AuthAttempts.Load() != 0 {
+		t.Fatalf("non-pilot request reached authentication or was accepted: %s", got)
+	}
+	if got := exchange(username, password+","+code, true); got != radius.CodeAccessAccept {
 		t.Fatalf("valid request: %s", got)
 	}
-	if got := exchange(password+","+code, true); got != radius.CodeAccessReject {
+	if got := exchange(username, password+","+code, true); got != radius.CodeAccessReject {
 		t.Fatalf("replay request: %s", got)
 	}
-	if got := exchange("wrong,"+code, false); got != radius.CodeAccessReject {
+	if got := exchange(username, "wrong,"+code, false); got != radius.CodeAccessReject {
 		t.Fatalf("wrong primary request: %s", got)
 	}
 }

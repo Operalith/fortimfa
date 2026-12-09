@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Operalith/fortimfa/internal/auth"
+	"github.com/Operalith/fortimfa/internal/config"
 	"github.com/Operalith/fortimfa/internal/observability"
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
@@ -20,19 +21,18 @@ import (
 )
 
 type Server struct {
-	packet                      *radius.PacketServer
-	store                       *store.Store
-	cipher                      *security.Cipher
-	auth                        *auth.Service
-	logger                      *slog.Logger
-	delimiter                   string
-	requireMessageAuthenticator bool
-	metrics                     *observability.Metrics
+	packet  *radius.PacketServer
+	store   *store.Store
+	cipher  *security.Cipher
+	auth    *auth.Service
+	logger  *slog.Logger
+	config  config.RadiusConfig
+	metrics *observability.Metrics
 }
 
-func New(address, delimiter string, requireMessageAuthenticator bool, repository *store.Store, cipher *security.Cipher, authService *auth.Service, logger *slog.Logger, metrics *observability.Metrics) *Server {
-	s := &Server{store: repository, cipher: cipher, auth: authService, logger: logger, delimiter: delimiter, requireMessageAuthenticator: requireMessageAuthenticator, metrics: metrics}
-	s.packet = &radius.PacketServer{Addr: address, SecretSource: s, Handler: s, ErrorLog: log.New(os.Stderr, "radius: ", log.LstdFlags)}
+func New(cfg config.RadiusConfig, repository *store.Store, cipher *security.Cipher, authService *auth.Service, logger *slog.Logger, metrics *observability.Metrics) *Server {
+	s := &Server{store: repository, cipher: cipher, auth: authService, logger: logger, config: cfg, metrics: metrics}
+	s.packet = &radius.PacketServer{Addr: cfg.Address, SecretSource: s, Handler: s, ErrorLog: log.New(os.Stderr, "radius: ", log.LstdFlags)}
 	return s
 }
 
@@ -65,15 +65,17 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 		return
 	}
 	username := rfc2865.UserName_GetString(request.Packet)
-	combined := rfc2865.UserPassword_GetString(request.Packet)
-	password, second := "", ""
-	if index := strings.LastIndex(combined, s.delimiter); index >= 0 {
-		password, second = combined[:index], combined[index+len(s.delimiter):]
-	}
-	result := s.auth.Authenticate(request.Context(), username, password, second, auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID})
 	code := radius.CodeAccessReject
-	if result.OK {
-		code = radius.CodeAccessAccept
+	if s.config.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), s.config.PilotUsername) {
+		combined := rfc2865.UserPassword_GetString(request.Packet)
+		password, second := "", ""
+		if index := strings.LastIndex(combined, s.config.PasswordDelimiter); index >= 0 {
+			password, second = combined[:index], combined[index+len(s.config.PasswordDelimiter):]
+		}
+		result := s.auth.Authenticate(request.Context(), username, password, second, auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID})
+		if result.OK {
+			code = radius.CodeAccessAccept
+		}
 	}
 	response := request.Response(code)
 	for _, avp := range request.Attributes {
@@ -104,7 +106,7 @@ func (s *Server) validRequest(packet *radius.Packet) bool {
 	}
 	if len(values) == 0 {
 		_, proxied := packet.Lookup(rfc2865.ProxyState_Type)
-		return !s.requireMessageAuthenticator && !proxied
+		return !s.config.RequireMessageAuthenticator && !proxied
 	}
 	if len(values[0]) != md5.Size {
 		return false
