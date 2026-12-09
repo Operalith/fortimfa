@@ -16,9 +16,10 @@ import (
 )
 
 type Metadata struct {
-	Source         string
-	SourceIP       string
-	RadiusClientID string
+	Source           string
+	SourceIP         string
+	RadiusClientID   string
+	RequireDirectory bool
 }
 
 type Result struct {
@@ -76,11 +77,18 @@ func (s *Service) verifyRADIUSPrimary(ctx context.Context, username, password st
 	if user.Status == "locked" && (user.LockedUntil == nil || user.LockedUntil.After(time.Now())) {
 		return s.failure(ctx, user, username, "account_locked", "", meta, started)
 	}
+	if meta.RequireDirectory && !directoryBacked(user) {
+		return s.failure(ctx, store.User{}, username, "directory_required", "", meta, started)
+	}
 	primaryMethod := user.SourceType
 	if !s.verifyPrimary(ctx, user, password) {
 		return s.failure(ctx, user, username, "invalid_credentials", primaryMethod, meta, started)
 	}
 	return Result{OK: true, User: user}
+}
+
+func directoryBacked(user store.User) bool {
+	return user.SourceID != nil && (user.SourceType == "ldap" || user.SourceType == "active_directory")
 }
 
 func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User, username, secondFactor string, meta Metadata, started time.Time) Result {

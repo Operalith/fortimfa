@@ -68,6 +68,13 @@ func TestAuthenticationSuccessFailuresReplayRecoveryAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := authservice.Metadata{Source: "api", SourceIP: "127.0.0.1"}
+	directoryOnly := authservice.Metadata{Source: "radius", SourceIP: "127.0.0.1", RequireDirectory: true}
+	if result := service.Authenticate(ctx, username, password, code, directoryOnly); result.OK || result.Reason != "directory_required" {
+		t.Fatal("local user accepted by LDAP-only RADIUS")
+	}
+	if state := service.BeginRADIUSChallenge(ctx, username, password, directoryOnly); state != "" {
+		t.Fatal("local user received a challenge from LDAP-only RADIUS")
+	}
 	if result := service.Authenticate(ctx, username, password, code, meta); !result.OK {
 		t.Fatalf("valid auth rejected: %s", result.Reason)
 	}

@@ -47,6 +47,8 @@ docker compose exec -T app fortimfa directory add-user --name 'AD pilot' --usern
 
 The operator enrolls only the designated AD user. That user signs in to `/portal/login` with their ordinary AD password and completes TOTP setup. The service account is only for LDAP lookup.
 
+After confirming enrollment, set `RADIUS_PILOT_USERNAME` to that AD username and `RADIUS_REQUIRE_DIRECTORY=true` to prevent local accounts from authenticating through RADIUS. Local admin sign-in and existing enrollment records are independent of this setting. Adding one AD account does not import the directory or enable other users.
+
 Use `directory create --starttls` for LDAP on TCP 389 with certificate validation. For an isolated non-production pilot, `--allow-plaintext` selects unencrypted LDAP on the same port. Remove `--ca-file` and the certificate mount in plaintext mode. Both bind and user passwords travel without transport encryption in that mode.
 
 ## EAP-TTLS pilot

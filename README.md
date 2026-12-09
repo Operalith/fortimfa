@@ -104,6 +104,7 @@ FortiGate relays EAP to FreeRADIUS using RADIUS with `Message-Authenticator`. Fr
 | `RADIUS_PASSWORD_DELIMITER` | Primary/TOTP separator | `,` |
 | `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` | Require an authenticated PAP request; enable for an EAP-only deployment | `false` |
 | `RADIUS_CHALLENGE` | Password followed by a separate RADIUS OTP challenge for a compatible captive portal | `false` |
+| `RADIUS_REQUIRE_DIRECTORY` | Restrict RADIUS primary authentication to LDAP/AD-backed accounts | `false` |
 | `LOG_LEVEL` | JSON log threshold | `info` |
 
 Never change `ENCRYPTION_KEY` after enrollment without a supported re-encryption procedure.

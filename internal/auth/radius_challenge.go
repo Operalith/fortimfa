@@ -45,7 +45,7 @@ func (s *Service) CompleteRADIUSChallenge(ctx context.Context, username, state, 
 		return s.failure(ctx, store.User{}, username, "invalid_challenge", "", meta, started)
 	}
 	user, err := s.store.UserByUsername(ctx, username)
-	if err != nil || user.ID != id || user.Status == "disabled" {
+	if err != nil || user.ID != id || user.Status == "disabled" || (meta.RequireDirectory && !directoryBacked(user)) {
 		return s.failure(ctx, store.User{}, username, "account_unavailable", "", meta, started)
 	}
 	if user.Status == "locked" && (user.LockedUntil == nil || user.LockedUntil.After(time.Now())) {
@@ -55,6 +55,10 @@ func (s *Service) CompleteRADIUSChallenge(ctx context.Context, username, state, 
 }
 
 func radiusChallengeKey(username, state string, meta Metadata) string {
-	raw := strings.Join([]string{meta.RadiusClientID, meta.SourceIP, username, state}, "\x00")
+	mode := "any"
+	if meta.RequireDirectory {
+		mode = "directory"
+	}
+	raw := strings.Join([]string{mode, meta.RadiusClientID, meta.SourceIP, username, state}, "\x00")
 	return "fortimfa:radius-challenge:" + hex.EncodeToString(security.TokenHash(raw))
 }

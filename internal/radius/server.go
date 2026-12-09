@@ -68,7 +68,7 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	response := request.Response(radius.CodeAccessReject)
 	if s.config.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), s.config.PilotUsername) {
 		credential := rfc2865.UserPassword_GetString(request.Packet)
-		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID}
+		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID, RequireDirectory: s.config.RequireDirectory}
 		if s.config.Challenge {
 			s.challenge(request, response, username, credential, meta)
 		} else if _, hasState := request.Lookup(rfc2865.State_Type); !hasState {

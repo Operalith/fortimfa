@@ -58,6 +58,7 @@ type RadiusConfig struct {
 	PasswordDelimiter           string
 	RequireMessageAuthenticator bool
 	Challenge                   bool
+	RequireDirectory            bool
 	PilotUsername               string
 }
 
@@ -122,6 +123,7 @@ func Load() (Config, error) {
 			PasswordDelimiter:           getEnv("RADIUS_PASSWORD_DELIMITER", ","),
 			RequireMessageAuthenticator: getEnvAsBool("RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR", false),
 			Challenge:                   getEnvAsBool("RADIUS_CHALLENGE", false),
+			RequireDirectory:            getEnvAsBool("RADIUS_REQUIRE_DIRECTORY", false),
 			PilotUsername:               strings.TrimSpace(os.Getenv("RADIUS_PILOT_USERNAME")),
 		},
 		Log: LogConfig{
