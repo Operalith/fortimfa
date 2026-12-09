@@ -371,10 +371,26 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 
 	t.Run("AD group mapping", func(t *testing.T) {
 		path := "/admin/directory/groups"
-		response := get(path+"?source_id="+sourceID+"&add=1", "")
-		if response.Code != 200 || !strings.Contains(response.Body.String(), "Pilot-IT") ||
-			!strings.Contains(response.Body.String(), "Pilot-Staff") || !strings.Contains(response.Body.String(), "Save mapping") {
-			t.Fatalf("AD group picker status=%d", response.Code)
+		browse := path + "?source_id=" + sourceID
+		response := get(browse, "")
+		body := response.Body.String()
+		if response.Code != 200 || !strings.Contains(body, "Select Pilot-IT") || !strings.Contains(body, "Select Pilot-Staff") ||
+			strings.Contains(body, "Sample-Group-52") || strings.Contains(body, "<dialog") || !strings.Contains(body, ">Next</a>") {
+			t.Fatalf("AD group list status=%d", response.Code)
+		}
+		response = get(browse+"&page=2", "")
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "Select Sample-Group-52") {
+			t.Fatalf("second page of AD groups status=%d", response.Code)
+		}
+		response = get(browse+"&q=Sample-Group-52", "")
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "Select Sample-Group-52") ||
+			strings.Contains(response.Body.String(), "Select Pilot-IT") {
+			t.Fatalf("filtered AD group list status=%d", response.Code)
+		}
+		response = get(browse+"&ad_group="+base64.RawURLEncoding.EncodeToString([]byte(testADITSID)), "")
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "<dialog") ||
+			!strings.Contains(response.Body.String(), `name="radius_group" value="Pilot-IT"`) {
+			t.Fatalf("selected AD group dialog status=%d", response.Code)
 		}
 		for name, sid := range map[string]string{"Forti-IT": testADITSID, "Forti-Staff": testADStaffSID} {
 			form := url.Values{

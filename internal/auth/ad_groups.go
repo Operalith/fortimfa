@@ -13,7 +13,7 @@ import (
 )
 
 const adSecurityGroups = "(&(objectCategory=group)(groupType:1.2.840.113556.1.4.803:=2147483648)"
-const adGroupSearchLimit = 50
+const adGroupSearchLimit = 2000
 
 type ADGroup struct {
 	ID   string
@@ -53,22 +53,44 @@ func (s *Service) ListADGroups(ctx context.Context, source store.DirectorySource
 		match := "*" + ldap.EscapeFilter(query) + "*"
 		filter += "(|(sAMAccountName=" + match + ")(cn=" + match + "))"
 	}
-	result, err := conn.Search(ldap.NewSearchRequest(domain.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-		0, 0, false, filter+")", []string{"sAMAccountName", "objectSid"}, []ldap.Control{ldap.NewControlPaging(adGroupSearchLimit + 1)}))
-	if err != nil {
-		return nil, false, errors.New("unable to list AD security groups")
-	}
-	groups := make([]ADGroup, 0, min(len(result.Entries), adGroupSearchLimit))
-	for _, entry := range result.Entries[:min(len(result.Entries), adGroupSearchLimit)] {
-		sid := entry.GetEqualFoldRawAttributeValue("objectSid")
-		name := entry.GetEqualFoldAttributeValue("sAMAccountName")
-		if validSID(sid) && name != "" {
-			groups = append(groups, ADGroup{ID: base64.RawURLEncoding.EncodeToString(sid), Name: name, DN: entry.DN})
+	paging := ldap.NewControlPaging(200)
+	request := ldap.NewSearchRequest(domain.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+		0, 0, false, filter+")", []string{"sAMAccountName", "objectSid"}, []ldap.Control{paging})
+	var groups []ADGroup
+	var truncated bool
+readPages:
+	for scanned := 0; ; {
+		if ctx.Err() != nil {
+			return nil, false, errors.New("AD group search timed out; narrow the search and retry")
 		}
+		result, err := conn.Search(request)
+		if err != nil {
+			return nil, false, errors.New("unable to list AD security groups")
+		}
+		for _, entry := range result.Entries {
+			if scanned == adGroupSearchLimit {
+				truncated = true
+				break readPages
+			}
+			scanned++
+			sid := entry.GetEqualFoldRawAttributeValue("objectSid")
+			name := entry.GetEqualFoldAttributeValue("sAMAccountName")
+			if validSID(sid) && name != "" {
+				groups = append(groups, ADGroup{ID: base64.RawURLEncoding.EncodeToString(sid), Name: name, DN: entry.DN})
+			}
+		}
+		next, paged := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		if !paged || len(next.Cookie) == 0 {
+			break
+		}
+		if scanned == adGroupSearchLimit || len(result.Entries) == 0 {
+			truncated = true
+			break
+		}
+		paging.SetCookie(next.Cookie)
 	}
 	slices.SortFunc(groups, func(a, b ADGroup) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	next, paged := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-	return groups, len(result.Entries) > adGroupSearchLimit || (paged && len(next.Cookie) != 0), nil
+	return groups, truncated, nil
 }
 
 // ResolveADGroup verifies that the submitted SID names a security group in this AD domain.

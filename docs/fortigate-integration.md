@@ -22,11 +22,13 @@ Challenge state expires after two minutes and is consumed on the first attempt. 
 
 ## Separate captive portal policies by AD group
 
-1. Put the registered pilot users into the appropriate **Security** groups in AD. In FortiMFA, open **LDAP** and select **Group mappings** next to the source. Pick an AD security group and enter the RADIUS group name FortiGate should receive, such as `Forti-IT` or `Forti-Staff`.
+1. Put the registered pilot users into the appropriate **Security** groups in AD. In FortiMFA, open **LDAP** and select **Group mappings** next to the source. Select a group from the searchable AD security group list and enter the RADIUS group name FortiGate should receive, such as `Forti-IT` or `Forti-Staff`.
 2. On FortiGate, create a **User Group** for each access level. In **Remote Groups**, select the existing FortiMFA RADIUS server and match the exact mapped RADIUS group name. Use each FortiGate group in the captive portal policy for its permitted destinations and services. Use explicit group matches on protected policies and keep any catch-all test policy outside those paths.
 3. Test one member of each group against its allowed and denied destinations. For users with multiple mappings, FortiMFA sends each distinct name as a separate `Fortinet-Group-Name` attribute. Verify the expected matching and policy order on the target FortiOS build.
 
 FortiMFA looks up current effective AD security group membership after MFA, including nested groups, and sends the attributes in `Access-Accept`. Mappings use the AD group SID, so a group rename within the domain retains the association. An unassigned user can still authenticate without a group attribute. A mapped source requires a successful AD group membership lookup. Its bind account must be able to read `tokenGroups`, and AD must be able to resolve effective security memberships.
+
+For troubleshooting, check the FortiGate authentication event for `user`, `group`, `srcip`, `status` and `reason`. In Forward Traffic, enable policy traffic logging for the relevant test policy and use `policyid` or `policyname` with the destination and action to verify which rule handled the session. User and group fields depend on the session's authentication context. Correlate with the FortiMFA authentication event using the username and timestamp. [FortiOS authentication success fields](https://docs.fortinet.com/document/fortigate/7.6.4/fortios-log-message-reference/43008/43008-log-id-event-auth-success) · [FortiOS Forward Traffic fields](https://docs.fortinet.com/document/fortigate/7.6.4/fortios-log-message-reference/13/13-log-id-traffic-end-forward)
 
 ## Current compatibility status
 

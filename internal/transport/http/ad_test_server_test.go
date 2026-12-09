@@ -3,6 +3,7 @@ package http_test
 import (
 	"crypto/tls"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"strconv"
@@ -94,12 +95,40 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 					return
 				}
 			} else if strings.Contains(filter, "(objectCategory=group)") {
-				for name, sid := range map[string]string{"Pilot-IT": testADITSID, "Pilot-Staff": testADStaffSID} {
-					if strings.Contains(filter, "(objectSid=") && !strings.Contains(filter, "(objectSid="+ldap.EscapeFilter(sid)+")") {
+				groups := []struct{ name, sid string }{{"Pilot-IT", testADITSID}, {"Pilot-Staff", testADStaffSID}}
+				for i := 1; i <= 52; i++ {
+					groups = append(groups, struct{ name, sid string }{
+						fmt.Sprintf("Sample-Group-%02d", i), string([]byte{1, 1, 0, 0, 0, 0, 0, 5, byte(i), 0x44, 0, 0}),
+					})
+				}
+				matches := groups[:0]
+				for _, group := range groups {
+					if strings.Contains(filter, "(objectSid=") && !strings.Contains(filter, "(objectSid="+ldap.EscapeFilter(group.sid)+")") {
 						continue
 					}
-					attributes := testADAttributes(map[string]string{"sAMAccountName": name, "objectSid": sid})
-					if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString("CN="+name+","+testADBase), attributes) {
+					if strings.Contains(filter, "(|") && !strings.Contains(filter, "(sAMAccountName=*"+group.name+"*)") {
+						continue
+					}
+					matches = append(matches, group)
+				}
+				if len(packet.Children) == 3 {
+					control, err := ldap.DecodeControl(packet.Children[2].Children[0])
+					if err != nil {
+						return
+					}
+					offset, _ := strconv.Atoi(string(control.(*ldap.ControlPaging).Cookie))
+					end := min(offset+20, len(matches))
+					page := ldap.NewControlPaging(uint32(len(matches)))
+					if end < len(matches) {
+						page.SetCookie([]byte(strconv.Itoa(end)))
+					}
+					controls = ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "")
+					controls.AppendChild(page.Encode())
+					matches = matches[offset:end]
+				}
+				for _, group := range matches {
+					attributes := testADAttributes(map[string]string{"sAMAccountName": group.name, "objectSid": group.sid})
+					if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString("CN="+group.name+","+testADBase), attributes) {
 						return
 					}
 				}

@@ -5,9 +5,43 @@
 {{if not (or $p.Add $p.Edit.ID)}}{{template "message" .}}{{end}}
 <section class="panel">
   <div class="panel-head">
-    <h2>{{$p.SourceName}}</h2>
-    <a class="button" href="{{$p.URL}}&amp;add=1">Add mapping</a>
+    <div><h2>AD security groups</h2><p class="small">{{$p.SourceName}}</p></div>
+    <form method="get" action="/admin/directory/groups" class="search" role="search">
+      <input type="hidden" name="source_id" value="{{$p.SourceID}}">
+      <input type="search" name="q" value="{{$p.Query}}" placeholder="Search AD security groups" aria-label="Search AD security groups" maxlength="254">
+      <button class="secondary">Search</button>
+    </form>
   </div>
+  {{if $p.SearchError}}<div class="alert error" role="alert">{{$p.SearchError}}</div>{{end}}
+  {{if $p.Truncated}}<p class="small">Showing up to 2,000 matches. Narrow the search to find other groups.</p>{{end}}
+  {{if not $p.SearchError}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">AD security group</th><th scope="col">RADIUS group name</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {{range $p.Groups}}
+        <tr>
+          <td><strong>{{.Name}}</strong><small>{{.DN}}</small></td>
+          <td>{{if .Mapping.ID}}<code>{{.Mapping.RADIUSGroup}}</code>{{else}}<span class="muted">Unmapped</span>{{end}}</td>
+          <td>
+            {{if .Mapping.ID}}
+            <a class="button small-button" href="{{$p.URL}}&amp;mapping_id={{.Mapping.ID}}" aria-label="Edit mapping for {{.Name}}">Edit mapping</a>
+            {{else}}
+            <a class="button small-button" href="{{$p.URL}}&amp;ad_group={{.ID}}" aria-label="Select {{.Name}}">Select</a>
+            {{end}}
+          </td>
+        </tr>
+        {{else}}
+        <tr><td class="empty" colspan="3">No matching AD security groups.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "audit-pagination" $p.Navigation}}
+  {{end}}
+</section>
+<section class="panel">
+  <h2>Saved mappings</h2>
   <div class="table-wrap">
     <table>
       <thead><tr><th scope="col">AD security group</th><th scope="col">RADIUS group name</th><th scope="col">Actions</th></tr></thead>
@@ -21,6 +55,8 @@
               <input type="hidden" name="_csrf" value="{{$.CSRF}}">
               <input type="hidden" name="source_id" value="{{$p.SourceID}}">
               <input type="hidden" name="mapping_id" value="{{.ID}}">
+              <input type="hidden" name="q" value="{{$p.Query}}">
+              <input type="hidden" name="page" value="{{$p.Navigation.Number}}">
               <a class="button small-button" href="{{$p.URL}}&amp;mapping_id={{.ID}}">Edit</a>
               <button class="small-button danger" name="action" value="delete">Remove</button>
             </form>
@@ -38,44 +74,24 @@
 <dialog class="editor-dialog" data-dialog-close="{{$p.URL}}" aria-labelledby="group-mapping-title" open>
   <h2 id="group-mapping-title">{{if $p.Add}}Add group mapping{{else}}Edit group mapping{{end}}</h2>
   {{template "message" .}}
-  {{if $p.Add}}
-  <form method="get" action="/admin/directory/groups" class="search" role="search">
-    <input type="hidden" name="source_id" value="{{$p.SourceID}}">
-    <input type="hidden" name="add" value="1">
-    <input type="search" name="q" value="{{$p.Query}}" placeholder="Search AD security groups" aria-label="Search AD security groups" maxlength="254">
-    <button class="secondary">Search</button>
-  </form>
-  {{if $p.SearchError}}<div class="alert error" role="alert">{{$p.SearchError}}</div>{{end}}
-  {{if $p.More}}<p class="small">Showing the first 50 results. Refine the search to find other groups.</p>{{end}}
-  {{end}}
-  {{if or $p.Available $p.Edit.ID}}
   <form method="post" action="/admin/directory/groups">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <input type="hidden" name="source_id" value="{{$p.SourceID}}">
+    <input type="hidden" name="q" value="{{$p.Query}}">
+    <input type="hidden" name="page" value="{{$p.Navigation.Number}}">
     {{if $p.Add}}
     <input type="hidden" name="action" value="add">
-    <input type="hidden" name="q" value="{{$p.Query}}">
-    <label>AD security group
-      <select name="ad_group" required>
-        <option value="">Select a group</option>
-        {{range $p.Available}}
-        <option value="{{.ID}}" {{if eq .ID $p.SelectedSID}}selected{{end}}>{{.Name}}</option>
-        {{end}}
-      </select>
-    </label>
+    <input type="hidden" name="ad_group" value="{{$p.SelectedSID}}">
+    <p>AD security group <strong>{{$p.SelectedGroup}}</strong></p>
     {{else}}
     <input type="hidden" name="action" value="update">
     <input type="hidden" name="mapping_id" value="{{$p.Edit.ID}}">
     <input type="hidden" name="previous_name" value="{{$p.Edit.RADIUSGroup}}">
     <p>AD security group <strong>{{$p.Edit.ADGroupName}}</strong></p>
     {{end}}
-    <label>RADIUS group name <input name="radius_group" value="{{$p.RADIUSGroup}}" maxlength="247" required></label>
+    <label>RADIUS group name <input name="radius_group" value="{{$p.RADIUSGroup}}" maxlength="247" required autofocus></label>
     <div class="editor-actions"><a class="button secondary" href="{{$p.URL}}">Cancel</a><button>Save mapping</button></div>
   </form>
-  {{else}}
-  {{if not $p.SearchError}}<p>No matching security groups.</p>{{end}}
-  <div class="editor-actions"><a class="button secondary" href="{{$p.URL}}">Cancel</a></div>
-  {{end}}
 </dialog>
 {{end}}
 {{template "foot" .}}
