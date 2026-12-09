@@ -34,8 +34,8 @@ Open `http://localhost:8080/admin/login`. Create a local test user, then ask tha
 ## Provision AD pilot users
 
 1. Sign in as a super administrator and open **LDAP**. Select an existing source or add a new one. Use the server hostname from the TLS certificate, the AD search base, and a read-only service account. Choose **LDAP with StartTLS** (default TCP 389) or **LDAPS** (default TCP 636). Paste a verified CA certificate if the server is outside the system trust store.
-2. Select **Verify connection and save**. FortiMFA verifies the certificate, service bind and base DN before saving. To reuse a saved bind password, leave the field blank while keeping the endpoint, transport, bind account and CA the same.
-3. In **Users → Register AD user**, select the directory and enter the exact AD short username (sAMAccountName) or UPN. Repeat for each designated account. FortiMFA registers the matching enabled account with its AD short username.
+2. Use **Test connection** to check a saved source or **Edit** to change its settings. Select **Verify connection and save** to apply edits. FortiMFA verifies the certificate, service bind and base DN before saving. To reuse a saved bind password, leave the field blank while keeping the endpoint, transport, bind account and CA the same.
+3. In **Users → Register AD users**, select the directory and paste one AD short username (sAMAccountName) or UPN per line, up to 100 per submission. Review the result for each submitted account. Use the short username shown in the results for login.
 4. Ask each pilot user to sign in at `/portal/login` using that short username and their AD password, scan the QR code, confirm the authenticator code and securely store the recovery codes.
 5. For an AD-only multi-user RADIUS pilot, set `RADIUS_REQUIRE_DIRECTORY=true` and leave `RADIUS_PILOT_USERNAME` empty. Keep the FortiGate policy limited to the pilot traffic. For a single-user pilot, set `RADIUS_PILOT_USERNAME` to the designated short username.
 

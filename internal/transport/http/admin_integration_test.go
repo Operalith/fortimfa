@@ -134,38 +134,88 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	}
 
 	sourceName := fmt.Sprintf("directory-test-%d", suffix)
-	const encryptedPassword = "sentinel-encrypted-password"
+	first, second := sourceName+"-first", sourceName+"-second"
+	port, ca, binds := testADServer(t, []string{first, second})
+	encryptedPassword, err := cipher.Encrypt([]byte(testADPassword))
+	if err != nil {
+		t.Fatal(err)
+	}
 	sourceID, err := repository.CreateLDAPSource(ctx, store.DirectorySource{
-		Name: sourceName, Host: "directory.example.test", Port: 389, TLSMode: "starttls",
-		BaseDN: "DC=example,DC=test", BindDN: "bind@example.test", BindPasswordCiphertext: encryptedPassword,
+		Name: sourceName, Host: "127.0.0.1", Port: port, TLSMode: "ldaps",
+		BaseDN: testADBase, BindDN: testADBind, BindPasswordCiphertext: encryptedPassword, CACertificatePEM: ca,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM directory_sources WHERE id=$1", sourceID) }()
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE source_id=$1", sourceID)
+		_, _ = pool.Exec(ctx, "DELETE FROM directory_sources WHERE id=$1", sourceID)
+	}()
+	source, err := repository.DirectorySourceByID(ctx, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request = httptest.NewRequest("GET", "http://example.test/admin/directory?id="+sourceID, nil)
 	request.AddCookie(cookie)
 	response = httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
-	if response.Code != 200 || !strings.Contains(response.Body.String(), "Verify connection and save") ||
-		!strings.Contains(response.Body.String(), "DC=example,DC=test") || strings.Contains(response.Body.String(), encryptedPassword) {
+	body := response.Body.String()
+	if response.Code != 200 || !strings.Contains(body, "Verify connection and save") ||
+		!strings.Contains(body, "Test connection") || !strings.Contains(body, "Edit "+sourceName) ||
+		!strings.Contains(body, testADBase) || strings.Contains(body, encryptedPassword) {
 		t.Fatalf("LDAP settings rendered incorrectly, status=%d", response.Code)
 	}
+	post := func(path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest("POST", "http://example.test"+path, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.AddCookie(cookie)
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		return response
+	}
+	test := url.Values{"id": {sourceID}, "action": {"test"}, "host": {"unused.example.test"}}
+	if response = post("/admin/directory", test); response.Code != 403 {
+		t.Fatalf("connection test without CSRF status=%d", response.Code)
+	}
+	test.Set("_csrf", csrfMatch[1])
+	response = post("/admin/directory", test)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "Connection verified for "+sourceName) || binds.Load() != 1 {
+		t.Fatalf("connection test status=%d, successful binds=%d", response.Code, binds.Load())
+	}
+	afterTest, err := repository.DirectorySourceByID(ctx, sourceID)
+	if err != nil || afterTest != source {
+		t.Fatalf("connection test changed the source: %v", err)
+	}
+
 	request = httptest.NewRequest("GET", "http://example.test/admin/users", nil)
 	request.AddCookie(cookie)
 	response = httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), sourceName) ||
-		!strings.Contains(response.Body.String(), "/admin/users/register-ad") {
+		!strings.Contains(response.Body.String(), "Register AD users") {
 		t.Fatalf("AD registration form missing, status=%d", response.Code)
 	}
 	form = url.Values{"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "identity": {"invalid user"}}
-	request = httptest.NewRequest("POST", "http://example.test/admin/users/register-ad", strings.NewReader(form.Encode()))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.AddCookie(cookie)
-	response = httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, request)
-	if response.Code != 400 {
+	if response = post("/admin/users/register-ad", form); response.Code != 400 {
 		t.Fatalf("invalid AD identity submission status=%d", response.Code)
+	}
+	form.Set("identity", strings.Join([]string{first + "@example.test", "", second, "unknown-account", "invalid user", first}, "\r\n"))
+	response = post("/admin/users/register-ad", form)
+	body = response.Body.String()
+	if response.Code != 200 || !strings.Contains(body, "2 of 5 registered.") ||
+		!strings.Contains(body, "username already registered") || !strings.Contains(body, "matched 0 entries") ||
+		!strings.Contains(body, "enter an AD username or UPN") || binds.Load() != 2 {
+		t.Fatalf("batch registration status=%d, successful binds=%d", response.Code, binds.Load())
+	}
+	for _, name := range []string{first, second} {
+		user, err := repository.UserByUsername(ctx, name)
+		if err != nil || user.SourceID == nil || *user.SourceID != sourceID || user.PasswordHash != nil || user.MFAStatus != "not_enrolled" {
+			t.Fatalf("invalid enrollment record for %s: %v", name, err)
+		}
+	}
+	form.Set("identity", strings.Repeat(first+"\n", 101))
+	if response = post("/admin/users/register-ad", form); response.Code != 400 || binds.Load() != 2 {
+		t.Fatalf("oversized batch status=%d, successful binds=%d", response.Code, binds.Load())
 	}
 }

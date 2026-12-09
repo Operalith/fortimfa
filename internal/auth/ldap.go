@@ -47,19 +47,46 @@ func (s *Service) VerifyADSource(ctx context.Context, source store.DirectorySour
 	return nil
 }
 
-// LookupADUser resolves one enabled AD account to its FortiMFA login name.
-func (s *Service) LookupADUser(ctx context.Context, source store.DirectorySource, identity string) (string, error) {
-	conn, err := s.bindManagedAD(ctx, source)
-	if err != nil {
-		return "", err
+type ADLookup struct {
+	Identity string
+	Username string
+	Err      error
+}
+
+// LookupADUsers resolves explicit AD identities over a single service bind.
+func (s *Service) LookupADUsers(ctx context.Context, source store.DirectorySource, identities []string) ([]ADLookup, error) {
+	var conn *ldap.Conn
+	results := make([]ADLookup, 0, len(identities))
+	for _, identity := range identities {
+		result := ADLookup{Identity: identity}
+		switch {
+		case identity == "" || len(identity) > 254 || strings.ContainsAny(identity, "\\/ \t\r\n\x00"):
+			result.Err = errors.New("enter an AD username or UPN")
+		case ctx.Err() != nil:
+			result.Err = errors.New("LDAP lookup timed out; retry this account")
+		default:
+			if conn == nil {
+				var err error
+				conn, err = s.bindManagedAD(ctx, source)
+				if err != nil {
+					return nil, err
+				}
+				defer conn.Close()
+			}
+			result.Username, result.Err = lookupADUser(conn, source, identity)
+		}
+		results = append(results, result)
 	}
-	defer conn.Close()
+	return results, nil
+}
+
+func lookupADUser(conn *ldap.Conn, source store.DirectorySource, identity string) (string, error) {
 	attribute := "sAMAccountName"
 	if strings.Contains(identity, "@") {
 		attribute = "userPrincipalName"
 	}
 	filter := "(&(objectClass=user)(objectCategory=person)(" + attribute + "=" + ldap.EscapeFilter(identity) + "))"
-	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, filter, []string{attribute, "sAMAccountName", "userAccountControl"})
+	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, filter, []string{"userPrincipalName", "sAMAccountName", "userAccountControl"})
 	if err != nil {
 		return "", err
 	}
@@ -147,6 +174,13 @@ func (s *Service) bindDirectory(ctx context.Context, source store.DirectorySourc
 		if err := conn.Bind(source.BindDN, bindPassword); err != nil {
 			_ = conn.Close()
 			return nil, errors.New("LDAP service account bind failed")
+		}
+	}
+	// A batch can use the remaining request budget after the bounded service bind.
+	if limit, ok := ctx.Deadline(); ok && limit.After(deadline) {
+		if err := socket.SetDeadline(limit); err != nil {
+			_ = conn.Close()
+			return nil, errors.New("unable to set an LDAP search deadline")
 		}
 	}
 	return conn, nil

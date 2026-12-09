@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Operalith/fortimfa/internal/store"
 	"github.com/go-ldap/ldap/v3"
@@ -47,13 +49,13 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 		current = source
 	}
 	source := current
+	data := s.basePage(r, "LDAP / Active Directory")
 	render := func(status int, problem string) {
 		sources, err := s.cfg.Store.ListADSources(ctx)
 		if err != nil {
 			nethttp.Error(w, "LDAP settings unavailable", nethttp.StatusInternalServerError)
 			return
 		}
-		data := s.basePage(r, "LDAP / Active Directory")
 		data.DirectorySources = sources
 		data.Directory = source
 		data.Directory.BindPasswordCiphertext = ""
@@ -61,6 +63,21 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.render(w, status, "directory", data)
 	}
 	if r.Method == nethttp.MethodGet {
+		render(nethttp.StatusOK, "")
+		return
+	}
+	if r.FormValue("action") == "test" {
+		if current.ID == "" {
+			render(nethttp.StatusBadRequest, "Select a saved LDAP source to test.")
+			return
+		}
+		testSource := current
+		testSource.IsActive = true
+		if err := s.cfg.Auth.VerifyADSource(ctx, testSource); err != nil {
+			render(nethttp.StatusBadRequest, "Connection test failed for "+current.Name+": "+err.Error())
+			return
+		}
+		data.Notice = "Connection verified for " + current.Name + ". TLS, the bind account and base DN are working."
 		render(nethttp.StatusOK, "")
 		return
 	}
@@ -167,6 +184,23 @@ func readDirectoryForm(r *nethttp.Request, source *store.DirectorySource) error 
 	return nil
 }
 
+const maxADBatch = 100
+
+type adRegistration struct {
+	SourceID   string
+	Input      string
+	Error      string
+	Registered int
+	Results    []adRegistrationResult
+}
+
+type adRegistrationResult struct {
+	Identity string
+	Username string
+	Status   string
+	Detail   string
+}
+
 func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodPost {
 		w.WriteHeader(nethttp.StatusMethodNotAllowed)
@@ -177,36 +211,81 @@ func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Reques
 		nethttp.Error(w, "super administrator required", nethttp.StatusForbidden)
 		return
 	}
-	ctx := r.Context()
-	id := r.FormValue("source_id")
-	identity := strings.TrimSpace(r.FormValue("identity"))
-	if uuid.Validate(id) != nil || identity == "" || len(identity) > 254 || strings.ContainsAny(identity, "\\/ \t\r\n\x00") {
-		s.renderUsers(w, r, nethttp.StatusBadRequest, "Select a directory and enter one AD username or UPN.")
+	report := adRegistration{SourceID: r.FormValue("source_id"), Input: strings.TrimSpace(r.FormValue("identity"))}
+	render := func(status int, problem string) {
+		report.Error = problem
+		s.renderUsers(w, r, status, report)
+	}
+	if len(report.Input) > maxADBatch*260 {
+		report.Input = ""
+		render(nethttp.StatusBadRequest, "The user list is too large. Paste up to 100 AD usernames or UPNs.")
 		return
 	}
-	source, err := s.cfg.Store.DirectorySourceByID(ctx, id)
+	var identities []string
+	for line := range strings.SplitSeq(report.Input, "\n") {
+		if identity := strings.TrimSpace(line); identity != "" {
+			identities = append(identities, identity)
+			if len(identities) > maxADBatch {
+				render(nethttp.StatusBadRequest, "Paste up to 100 AD usernames or UPNs per submission, one per line.")
+				return
+			}
+		}
+	}
+	if uuid.Validate(report.SourceID) != nil || len(identities) == 0 {
+		render(nethttp.StatusBadRequest, "Select a directory and enter AD usernames or UPNs, one per line.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
+	defer cancel()
+	source, err := s.cfg.Store.DirectorySourceByID(ctx, report.SourceID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (source.Type != "active_directory" || !source.IsActive)) {
-		s.renderUsers(w, r, nethttp.StatusBadRequest, "Select an active AD directory.")
+		render(nethttp.StatusBadRequest, "Select an active AD directory.")
 		return
 	}
 	if err != nil {
 		nethttp.Error(w, "LDAP settings unavailable", nethttp.StatusInternalServerError)
 		return
 	}
-	username, err := s.cfg.Auth.LookupADUser(ctx, source, identity)
+	lookupCtx, cancelLookup := context.WithTimeout(ctx, 10*time.Second)
+	resolved, err := s.cfg.Auth.LookupADUsers(lookupCtx, source, identities)
+	cancelLookup()
 	if err != nil {
-		s.renderUsers(w, r, nethttp.StatusBadRequest, err.Error())
+		render(nethttp.StatusBadRequest, err.Error())
 		return
 	}
-	userID, err := s.cfg.Store.RegisterLDAPUser(ctx, source, username)
-	if errors.Is(err, store.ErrUsernameTaken) || errors.Is(err, store.ErrDirectoryChanged) {
-		s.renderUsers(w, r, nethttp.StatusConflict, err.Error())
+	for _, account := range resolved {
+		result := adRegistrationResult{Identity: account.Identity, Username: account.Username, Status: "Failed"}
+		if account.Err != nil {
+			result.Detail = account.Err.Error()
+		} else {
+			userID, err := s.cfg.Store.RegisterLDAPUser(ctx, source, account.Username)
+			switch {
+			case err == nil:
+				report.Registered++
+				result.Status = "Registered"
+				_ = s.cfg.Store.Audit(ctx, "admin", a.ID, "user.register_ad", "user", userID, "success", remoteIP(r), nil)
+			case errors.Is(err, store.ErrUsernameTaken):
+				result.Status = "Skipped"
+				result.Detail = err.Error()
+			case errors.Is(err, store.ErrDirectoryChanged):
+				result.Detail = err.Error()
+			default:
+				result.Detail = "unable to register the directory user; retry this account"
+			}
+		}
+		report.Results = append(report.Results, result)
+	}
+	if len(report.Results) == 1 {
+		result := report.Results[0]
+		switch result.Status {
+		case "Registered":
+			nethttp.Redirect(w, r, "/admin/users?q="+url.QueryEscape(result.Username), nethttp.StatusSeeOther)
+		case "Skipped":
+			render(nethttp.StatusConflict, "")
+		default:
+			render(nethttp.StatusBadRequest, "")
+		}
 		return
 	}
-	if err != nil {
-		nethttp.Error(w, "unable to register the directory user", nethttp.StatusInternalServerError)
-		return
-	}
-	_ = s.cfg.Store.Audit(ctx, "admin", a.ID, "user.register_ad", "user", userID, "success", remoteIP(r), nil)
-	nethttp.Redirect(w, r, "/admin/users?q="+url.QueryEscape(username), nethttp.StatusSeeOther)
+	render(nethttp.StatusOK, "")
 }

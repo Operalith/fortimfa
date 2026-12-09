@@ -6,17 +6,25 @@
     <div class="panel-head"><h2>Directory sources</h2><a href="/admin/directory">Add source</a></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>Endpoint</th><th>Transport</th><th>Status</th></tr></thead>
+        <thead><tr><th>Name</th><th>Endpoint</th><th>Transport</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
           {{range .DirectorySources}}
           <tr>
-            <td><a href="/admin/directory?id={{.ID}}">{{.Name}}</a></td>
+            <td><strong>{{.Name}}</strong></td>
             <td>{{.Host}} · {{.Port}}</td>
             <td>{{.TLSMode}}</td>
             <td>{{if .IsActive}}Active{{else}}Disabled{{end}}</td>
+            <td>
+              <form class="inline" method="post" action="/admin/directory">
+                <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="id" value="{{.ID}}">
+                <a class="button small-button" href="/admin/directory?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
+                <button class="small-button" name="action" value="test" aria-label="Test connection for {{.Name}}">Test connection</button>
+              </form>
+            </td>
           </tr>
           {{else}}
-          <tr><td class="empty" colspan="4">No AD sources configured.</td></tr>
+          <tr><td class="empty" colspan="5">No AD sources configured.</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -57,19 +65,22 @@
 <aside>
   {{if eq .Actor.Role "super_admin"}}
   <section class="panel">
-    <h2>Register AD user</h2>
+    <h2>Register AD users</h2>
     {{if .DirectorySources}}
     <form method="post" action="/admin/users/register-ad">
       <input type="hidden" name="_csrf" value="{{.CSRF}}">
       <label>Directory source
         <select name="source_id" required>
-          {{range .DirectorySources}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          {{range .DirectorySources}}<option value="{{.ID}}" {{if eq .ID $.Registration.SourceID}}selected{{end}}>{{.Name}}</option>{{end}}
         </select>
       </label>
-      <label>AD username or UPN <input name="identity" placeholder="username or username@example.test" autocomplete="off" maxlength="254" required></label>
-      <button>Register AD user</button>
+      <label>AD usernames or UPNs
+        <textarea name="identity" rows="5" spellcheck="false" maxlength="26000" aria-describedby="ad-user-list-help" required>{{.Registration.Input}}</textarea>
+        <small id="ad-user-list-help" class="muted">Paste one per line, up to 100 per submission.</small>
+      </label>
+      <button>Register AD users</button>
     </form>
-    <p class="small">The user signs in to the enrollment portal with their AD short username and password to activate MFA.</p>
+    <p class="small">Each registered user activates MFA in the enrollment portal using their AD short username and password.</p>
     {{else}}
     <a href="/admin/directory">Configure an AD source</a>
     {{end}}
@@ -86,4 +97,27 @@
     </form>
   </section>
 </aside>
+{{end}}
+
+{{define "ad-registration-results"}}
+{{if .Registration.Results}}
+<section class="panel" aria-labelledby="registration-results-title">
+  <h2 id="registration-results-title">AD registration results</h2>
+  <p role="status">{{.Registration.Registered}} of {{len .Registration.Results}} registered.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Submitted identity</th><th>Sign-in username</th><th>Result</th><th>Details</th></tr></thead>
+      <tbody>
+      {{range .Registration.Results}}
+        <tr>
+          <td>{{.Identity}}</td><td>{{.Username}}</td>
+          <td><span class="tag {{if eq .Status "Registered"}}ok{{else}}warn{{end}}">{{.Status}}</span></td>
+          <td>{{.Detail}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
 {{end}}

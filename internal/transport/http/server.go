@@ -237,6 +237,7 @@ type pageData struct {
 	Dashboard        store.Dashboard
 	Users            []store.User
 	Query            string
+	Registration     adRegistration
 	DirectorySources []store.DirectorySource
 	Directory        store.DirectorySource
 	User             store.User

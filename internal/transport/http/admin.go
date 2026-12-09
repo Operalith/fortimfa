@@ -59,10 +59,10 @@ func (s *Server) adminUsers(w nethttp.ResponseWriter, r *nethttp.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	s.renderUsers(w, r, nethttp.StatusOK, "")
+	s.renderUsers(w, r, nethttp.StatusOK, adRegistration{})
 }
 
-func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, status int, problem string) {
+func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, status int, registration adRegistration) {
 	data := s.basePage(r, "Users")
 	data.Query = strings.TrimSpace(r.URL.Query().Get("q"))
 	users, err := s.cfg.Store.ListUsers(r.Context(), data.Query, 200)
@@ -83,7 +83,8 @@ func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, statu
 			}
 		}
 	}
-	data.Error = problem
+	data.Registration = registration
+	data.Error = registration.Error
 	s.render(w, status, "users", data)
 }
 func (s *Server) adminCreateUser(w nethttp.ResponseWriter, r *nethttp.Request) {
