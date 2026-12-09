@@ -85,6 +85,14 @@ func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, statu
 		return
 	}
 	data.Users = users
+	if data.Actor.Role == "super_admin" {
+		mappings, err := s.cfg.Store.ListADGroupMappingSummaries(r.Context())
+		if err != nil {
+			nethttp.Error(w, "Group mappings unavailable.", nethttp.StatusServiceUnavailable)
+			return
+		}
+		data.MappedADGroups = mappings
+	}
 	data.Registration = registration
 	data.Error = registration.Error
 	s.render(w, status, "users", data)

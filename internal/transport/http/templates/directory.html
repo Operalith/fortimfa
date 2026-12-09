@@ -73,6 +73,21 @@
     <h2>Register AD users</h2>
     <a class="button" href="/admin/users/ad">Browse AD users</a>
   </section>
+  <section class="panel">
+    <h2>Mapped AD groups</h2>
+    {{if .MappedADGroups}}
+    <dl>
+      {{range .MappedADGroups}}
+      <div>
+        <dt><a href="/admin/directory/groups?source_id={{.SourceID}}">{{.ADGroupName}}</a><br><small>{{.SourceName}}</small></dt>
+        <dd><code>{{.RADIUSGroup}}</code></dd>
+      </div>
+      {{end}}
+    </dl>
+    {{else}}
+    <a href="/admin/directory">Manage group mappings in LDAP</a>
+    {{end}}
+  </section>
   {{end}}
   <section class="panel">
     <h2>Create local user</h2>

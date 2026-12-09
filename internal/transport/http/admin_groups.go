@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	nethttp "net/http"
 	"net/url"
 	"slices"
@@ -150,6 +151,13 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 		data.Error = problem
 		if !post && r.URL.Query().Get("saved") == "1" {
 			data.Notice = "Group mappings updated."
+			q := r.URL.Query()
+			registered, registeredErr := strconv.Atoi(q.Get("registered"))
+			existing, existingErr := strconv.Atoi(q.Get("existing"))
+			conflicts, conflictsErr := strconv.Atoi(q.Get("conflicts"))
+			if registeredErr == nil && existingErr == nil && conflictsErr == nil && registered >= 0 && existing >= 0 && conflicts >= 0 {
+				data.Notice = fmt.Sprintf("Group members: %d registered, %d already registered, %d username conflicts.", registered, existing, conflicts)
+			}
 		}
 		s.render(w, status, "group-mappings", data)
 	}
@@ -165,21 +173,35 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 			render(nethttp.StatusBadRequest, "Enter a RADIUS group name of 1 to 247 bytes.")
 			return
 		}
-	case "delete":
+	case "delete", "register":
 	default:
 		nethttp.Error(w, "Invalid mapping action.", nethttp.StatusBadRequest)
 		return
 	}
 	mapping := page.Edit
-	if action == "add" {
-		mapping, err = s.cfg.Auth.ResolveADGroup(ctx, source, page.SelectedSID)
-		if err != nil {
-			render(nethttp.StatusBadRequest, err.Error())
+	var registration store.ADGroupRegistration
+	registering := action == "add" || action == "register"
+	if registering {
+		sid := page.SelectedSID
+		if action == "register" {
+			if mapping.ID == "" {
+				nethttp.NotFound(w, r)
+				return
+			}
+			sid = base64.RawURLEncoding.EncodeToString(mapping.ADGroupSID)
+			page.Edit = store.ADGroupMapping{}
+		}
+		group, members, lookupErr := s.cfg.Auth.ADGroupEnrollment(ctx, source, sid)
+		if lookupErr != nil {
+			render(nethttp.StatusBadRequest, lookupErr.Error())
 			return
 		}
-		page.SelectedGroup = mapping.ADGroupName
-		mapping.RADIUSGroup = page.RADIUSGroup
-		_, err = s.cfg.Store.CreateADGroupMapping(ctx, id, mapping)
+		if action == "add" {
+			page.SelectedGroup = group.ADGroupName
+			mapping = group
+			mapping.RADIUSGroup = page.RADIUSGroup
+		}
+		registration, err = s.cfg.Store.RegisterADGroupMembers(ctx, source, mapping, members)
 	} else {
 		if mapping.ID == "" {
 			nethttp.NotFound(w, r)
@@ -195,7 +217,7 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 	if err != nil {
 		var dbErr *pgconn.PgError
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrDirectoryChanged):
 			nethttp.Error(w, "This mapping changed. Reopen it before retrying.", nethttp.StatusConflict)
 		case errors.As(err, &dbErr) && dbErr.Code == "23505":
 			render(nethttp.StatusConflict, "This AD group already has a mapping.")
@@ -205,7 +227,14 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 		return
 	}
 
-	_ = s.cfg.Store.Audit(ctx, "admin", data.Actor.ID, "directory.group_mapping."+action, "directory_source", id,
-		"success", remoteIP(r), map[string]any{"ad_group": mapping.ADGroupName, "radius_group": mapping.RADIUSGroup})
-	nethttp.Redirect(w, r, page.URL+"&saved=1", nethttp.StatusSeeOther)
+	details := map[string]any{"ad_group": mapping.ADGroupName, "radius_group": mapping.RADIUSGroup}
+	result := url.Values{"saved": {"1"}}
+	if registering {
+		details["registered"], details["existing"], details["conflicts"] = registration.Registered, registration.Existing, registration.Conflicts
+		result.Set("registered", strconv.Itoa(registration.Registered))
+		result.Set("existing", strconv.Itoa(registration.Existing))
+		result.Set("conflicts", strconv.Itoa(registration.Conflicts))
+	}
+	_ = s.cfg.Store.Audit(ctx, "admin", data.Actor.ID, "directory.group_mapping."+action, "directory_source", id, "success", remoteIP(r), details)
+	nethttp.Redirect(w, r, page.URL+"&"+result.Encode(), nethttp.StatusSeeOther)
 }

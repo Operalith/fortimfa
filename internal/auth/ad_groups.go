@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -93,40 +92,6 @@ readPages:
 	return groups, truncated, nil
 }
 
-// ResolveADGroup verifies that the submitted SID names a security group in this AD domain.
-func (s *Service) ResolveADGroup(ctx context.Context, source store.DirectorySource, id string) (store.ADGroupMapping, error) {
-	if len(id) > base64.RawURLEncoding.EncodedLen(68) {
-		return store.ADGroupMapping{}, errors.New("select an AD security group")
-	}
-	sid, err := base64.RawURLEncoding.DecodeString(id)
-	if err != nil || !validSID(sid) {
-		return store.ADGroupMapping{}, errors.New("select an AD security group")
-	}
-	conn, err := s.bindManagedAD(ctx, source)
-	if err != nil {
-		return store.ADGroupMapping{}, err
-	}
-	defer conn.Close()
-	domain, err := directoryDomain(conn, source)
-	if err != nil {
-		return store.ADGroupMapping{}, err
-	}
-	var binarySID strings.Builder
-	for _, b := range sid {
-		fmt.Fprintf(&binarySID, "\\%02x", b)
-	}
-	entry, err := searchDirectory(conn, domain, ldap.ScopeWholeSubtree,
-		adSecurityGroups+"(objectSid="+binarySID.String()+"))", []string{"sAMAccountName", "objectSid"})
-	if err != nil || string(entry.GetEqualFoldRawAttributeValue("objectSid")) != string(sid) {
-		return store.ADGroupMapping{}, errors.New("the selected AD security group could not be verified")
-	}
-	name := entry.GetEqualFoldAttributeValue("sAMAccountName")
-	if name == "" {
-		return store.ADGroupMapping{}, errors.New("the selected AD group has no readable name")
-	}
-	return store.ADGroupMapping{ADGroupSID: sid, ADGroupName: name}, nil
-}
-
 // ADGroupSIDs reads AD's effective security group membership for an enabled user.
 func (s *Service) ADGroupSIDs(ctx context.Context, source store.DirectorySource, username string) (map[string]bool, error) {
 	conn, err := s.bindManagedAD(ctx, source)
@@ -139,8 +104,12 @@ func (s *Service) ADGroupSIDs(ctx context.Context, source store.DirectorySource,
 	if err != nil || !enabledADUser(entry) || !strings.EqualFold(entry.GetEqualFoldAttributeValue("sAMAccountName"), username) {
 		return nil, errors.New("unable to verify the AD account for group lookup")
 	}
+	return adUserGroupSIDs(conn, source, entry.DN)
+}
+
+func adUserGroupSIDs(conn *ldap.Conn, source store.DirectorySource, userDN string) (map[string]bool, error) {
 	// tokenGroups is a computed base-object attribute that includes nested and primary groups.
-	source.BaseDN = entry.DN
+	source.BaseDN = userDN
 	account, err := searchDirectory(conn, source, ldap.ScopeBaseObject, "(objectClass=user)", []string{"tokenGroups"})
 	if err != nil {
 		return nil, errors.New("unable to read effective AD security group membership")

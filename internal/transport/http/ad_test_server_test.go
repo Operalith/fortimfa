@@ -88,13 +88,23 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 					attributes = testADAttributes(map[string]string{"defaultNamingContext": testADBase})
 				} else if base == "CN="+usernames[0]+","+testADBase {
 					attributes.AppendChild(testADAttribute("tokenGroups", testADITSID, testADStaffSID))
-				} else if base == "CN="+usernames[1]+","+testADBase {
+				} else if base == "CN="+usernames[1]+","+testADBase || base == "CN="+usernames[5]+","+testADBase {
+					attributes = testADAttributes(map[string]string{"tokenGroups": testADStaffSID})
+				} else if base == "CN="+usernames[3]+","+testADBase {
+					attributes = testADAttributes(map[string]string{"tokenGroups": testADITSID})
+				} else if base == "CN="+usernames[4]+","+testADBase {
 					attributes = testADAttributes(map[string]string{"tokenGroups": testADStaffSID})
 				}
 				if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString(base), attributes) {
 					return
 				}
 			} else if strings.Contains(filter, "(objectCategory=group)") {
+				if strings.Contains(filter, "memberOf:1.2.840.113556.1.4.1941:=CN=Sample-Group-52,") {
+					if !writeTestAD(conn, id, ldap.ApplicationSearchResultDone, testADStatus(ldap.LDAPResultInsufficientAccessRights)...) {
+						return
+					}
+					continue
+				}
 				groups := []struct{ name, sid string }{{"Pilot-IT", testADITSID}, {"Pilot-Staff", testADStaffSID}}
 				for i := 1; i <= 52; i++ {
 					groups = append(groups, struct{ name, sid string }{
@@ -103,6 +113,10 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 				}
 				matches := groups[:0]
 				for _, group := range groups {
+					if strings.Contains(filter, "memberOf:1.2.840.113556.1.4.1941:=") &&
+						(!strings.Contains(filter, "CN=Pilot-IT,") || group.name != "Sample-Group-03") {
+						continue
+					}
 					if strings.Contains(filter, "(objectSid=") && !strings.Contains(filter, "(objectSid="+ldap.EscapeFilter(group.sid)+")") {
 						continue
 					}
@@ -139,9 +153,19 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 				}
 				offset, _ := strconv.Atoi(string(control.(*ldap.ControlPaging).Cookie))
 				var matches []string
-				for _, username := range usernames {
-					if !strings.Contains(filter, "(|") || strings.Contains(filter, "(sAMAccountName=*"+username+"*)") {
-						matches = append(matches, username)
+				switch {
+				case strings.Contains(filter, "memberOf:1.2.840.113556.1.4.1941:=CN=Pilot-IT,"):
+					matches = []string{usernames[0], usernames[2], usernames[4]}
+					if strings.Contains(filter, "(primaryGroupID=17411)") {
+						matches = append(matches, usernames[3])
+					}
+				case strings.Contains(filter, "memberOf:1.2.840.113556.1.4.1941:=CN=Pilot-Staff,"):
+					matches = []string{usernames[0], usernames[1], usernames[5]}
+				default:
+					for _, username := range usernames {
+						if !strings.Contains(filter, "(|") || strings.Contains(filter, "(sAMAccountName=*"+username+"*)") {
+							matches = append(matches, username)
+						}
 					}
 				}
 				if offset < len(matches) && !sendTestADUser(conn, id, matches[offset]) {

@@ -156,7 +156,8 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 
 	sourceName := fmt.Sprintf("directory-test-%d", suffix)
 	first, second := sourceName+"-first", sourceName+"-second"
-	port, ca, binds := testADServer(t, []string{first, second, sourceName + "-disabled"})
+	autoMember, outside, conflict := sourceName+"-auto", sourceName+"-outside", sourceName+"-conflict"
+	port, ca, binds := testADServer(t, []string{first, second, sourceName + "-disabled", autoMember, outside, conflict})
 	encryptedPassword, err := cipher.Encrypt([]byte(testADPassword))
 	if err != nil {
 		t.Fatal(err)
@@ -392,14 +393,57 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			!strings.Contains(response.Body.String(), `name="radius_group" value="Pilot-IT"`) {
 			t.Fatalf("selected AD group dialog status=%d", response.Code)
 		}
-		for name, sid := range map[string]string{"Forti-IT": testADITSID, "Forti-Staff": testADStaffSID} {
+		conflictAccount, err := repository.CreateLocalUser(ctx, conflict, "Local conflict", userHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+		blockedSID := string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 52, 0x44, 0, 0})
+		failed := url.Values{
+			"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "action": {"add"},
+			"ad_group": {sid(blockedSID)}, "radius_group": {"Failed-group"},
+		}
+		if response := post(path, failed); response.Code != 400 {
+			t.Fatalf("LDAP collection failure status=%d", response.Code)
+		}
+		if mappings, err := repository.ADGroupMappings(ctx, sourceID); err != nil || len(mappings) != 0 {
+			t.Fatalf("failed LDAP collection published a mapping: %v", err)
+		}
+
+		for _, test := range []struct {
+			name, groupSID, registered, existing, conflicts string
+		}{
+			{"Forti-IT", testADITSID, "1", "1", "0"},
+			{"Forti-Staff", testADStaffSID, "0", "2", "1"},
+		} {
 			form := url.Values{
 				"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "action": {"add"},
-				"ad_group": {base64.RawURLEncoding.EncodeToString([]byte(sid))}, "radius_group": {name},
+				"ad_group": {sid(test.groupSID)}, "radius_group": {test.name},
 			}
-			if response := post(path, form); response.Code != 303 {
-				t.Fatalf("map AD group status=%d", response.Code)
+			response := post(path, form)
+			location, err := url.Parse(response.Header().Get("Location"))
+			if err != nil || response.Code != 303 || location.Query().Get("registered") != test.registered ||
+				location.Query().Get("existing") != test.existing || location.Query().Get("conflicts") != test.conflicts {
+				t.Fatalf("map AD group status=%d, location=%s", response.Code, location)
 			}
+		}
+		user, err := repository.UserByUsername(ctx, autoMember)
+		if err != nil || user.SourceID == nil || *user.SourceID != sourceID || user.MFAStatus != "not_enrolled" {
+			t.Fatalf("eligible primary-group member was not registered: %v", err)
+		}
+		for _, excluded := range []string{outside, sourceName + "-disabled"} {
+			if _, err := repository.UserByUsername(ctx, excluded); err != store.ErrNotFound {
+				t.Fatalf("ineligible group member was registered: %v", err)
+			}
+		}
+		collision, err := repository.UserByUsername(ctx, conflict)
+		if err != nil || collision.ID != conflictAccount.ID || collision.SourceID != nil || collision.PasswordHash == nil || *collision.PasswordHash != userHash {
+			t.Fatalf("registration changed a conflicting local user: %v", err)
+		}
+		usersPage := get("/admin/users", "")
+		if usersPage.Code != 200 || !strings.Contains(usersPage.Body.String(), "Mapped AD groups") ||
+			!strings.Contains(usersPage.Body.String(), "Forti-IT") || !strings.Contains(usersPage.Body.String(), autoMember) {
+			t.Fatalf("Users missing mappings or new member, status=%d", usersPage.Code)
 		}
 		response = get(path+"?source_id="+sourceID, "")
 		if response.Code != 200 || !strings.Contains(response.Body.String(), "Forti-IT") ||
@@ -412,9 +456,19 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			t.Fatalf("unexpected mapping count: %d (%v)", len(mappings), err)
 		}
 		form := url.Values{
-			"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "mapping_id": {mappings[0].ID},
-			"previous_name": {mappings[0].RADIUSGroup}, "action": {"update"}, "radius_group": {"Edited-group"},
+			"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "mapping_id": {mappings[0].ID}, "action": {"register"},
 		}
+		response = post(path, form)
+		location, err := url.Parse(response.Header().Get("Location"))
+		if err != nil || response.Code != 303 || location.Query().Get("registered") != "0" || location.Query().Get("existing") != "2" {
+			t.Fatalf("repeat member registration status=%d, location=%s", response.Code, location)
+		}
+		if current, err := repository.UserByUsername(ctx, first); err != nil || current.MFAStatus != "active" {
+			t.Fatalf("repeat registration did not preserve existing MFA: %v", err)
+		}
+		form.Set("previous_name", mappings[0].RADIUSGroup)
+		form.Set("action", "update")
+		form.Set("radius_group", "Edited-group")
 		if response := post(path, form); response.Code != 303 {
 			t.Fatalf("edit AD mapping status=%d", response.Code)
 		}

@@ -58,6 +58,7 @@
               <input type="hidden" name="q" value="{{$p.Query}}">
               <input type="hidden" name="page" value="{{$p.Navigation.Number}}">
               <a class="button small-button" href="{{$p.URL}}&amp;mapping_id={{.ID}}">Edit</a>
+              <button class="small-button" name="action" value="register" aria-label="Register members of {{.ADGroupName}}">Register members</button>
               <button class="small-button danger" name="action" value="delete">Remove</button>
             </form>
           </td>
@@ -83,6 +84,7 @@
     <input type="hidden" name="action" value="add">
     <input type="hidden" name="ad_group" value="{{$p.SelectedSID}}">
     <p>AD security group <strong>{{$p.SelectedGroup}}</strong></p>
+    <p class="small">Saving the mapping registers its enabled AD members. Each user activates MFA in the portal.</p>
     {{else}}
     <input type="hidden" name="action" value="update">
     <input type="hidden" name="mapping_id" value="{{$p.Edit.ID}}">
@@ -90,7 +92,7 @@
     <p>AD security group <strong>{{$p.Edit.ADGroupName}}</strong></p>
     {{end}}
     <label>RADIUS group name <input name="radius_group" value="{{$p.RADIUSGroup}}" maxlength="247" required autofocus></label>
-    <div class="editor-actions"><a class="button secondary" href="{{$p.URL}}">Cancel</a><button>Save mapping</button></div>
+    <div class="editor-actions"><a class="button secondary" href="{{$p.URL}}">Cancel</a><button>{{if $p.Add}}Save mapping and register members{{else}}Save mapping{{end}}</button></div>
   </form>
 </dialog>
 {{end}}

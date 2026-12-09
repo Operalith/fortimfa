@@ -254,6 +254,7 @@ type pageData struct {
 	Directory        store.DirectorySource
 	DirectoryDialog  bool
 	GroupMappings    groupMappingsPage
+	MappedADGroups   []store.ADGroupMappingSummary
 	User             store.User
 	MFA              store.MFACredential
 	AuthEvents       []store.AuthEvent
