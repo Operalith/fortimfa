@@ -42,7 +42,7 @@ Use **My account** to change your admin password. A successful change revokes al
 | Auditor | Dashboard and both audit log tables |
 | Viewer | Dashboard and read-only user list |
 
-All roles can change their own password. In **Authentication policy**, a super administrator can set the authenticator label, accepted clock skew, lockout threshold and duration, and per-minute rate limit. Environment settings supply the defaults until a policy is saved. The saved policy applies to portal and RADIUS authentication immediately. The label is used for new enrollment, and clock skew applies when verifying codes.
+All roles can change their own password. In **Authentication policy**, a super administrator can select **Edit policy** to set the authenticator label, accepted clock skew, lockout threshold and duration, and per-minute rate limit. Environment settings supply the defaults until a policy is saved. The saved policy applies to portal and RADIUS authentication immediately. The label is used for new enrollment, and clock skew applies when verifying codes.
 
 ## Provision AD pilot users
 

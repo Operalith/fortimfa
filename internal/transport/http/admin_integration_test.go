@@ -410,17 +410,33 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	})
 
 	t.Run("authentication policy", func(t *testing.T) {
-		if response := get("/admin/authentication", ""); response.Code != 200 || !strings.Contains(response.Body.String(), "Save authentication policy") {
-			t.Fatalf("authentication policy form status=%d", response.Code)
+		if response := get("/admin/authentication", ""); response.Code != 200 ||
+			!strings.Contains(response.Body.String(), "Edit policy") || strings.Contains(response.Body.String(), "<dialog") {
+			t.Fatalf("authentication policy summary status=%d", response.Code)
+		}
+		if response := get("/admin/authentication?edit=1", ""); response.Code != 200 ||
+			!strings.Contains(response.Body.String(), `data-dialog-close="/admin/authentication"`) ||
+			!strings.Contains(response.Body.String(), "Save authentication policy") {
+			t.Fatalf("authentication policy edit dialog status=%d", response.Code)
 		}
 		form := url.Values{
 			"_csrf": {csrfMatch[1]}, "version": {"0"}, "issuer": {"Policy Test"}, "skew": {"0"},
 			"max_failed_attempts": {"1"}, "lockout_duration": {"45s"}, "rate_limit": {"7"},
 		}
+		form.Set("skew", "3")
+		if response := post("/admin/authentication", form); response.Code != 400 ||
+			!strings.Contains(response.Body.String(), "<dialog") || !strings.Contains(response.Body.String(), "Accept zero to two") {
+			t.Fatalf("invalid policy edit reopened dialog status=%d", response.Code)
+		}
+		form.Set("skew", "0")
 		if response := post("/admin/authentication", form); response.Code != 303 {
 			t.Fatalf("authentication policy save status=%d", response.Code)
 		}
-		if response := post("/admin/authentication", form); response.Code != 409 {
+		if response := get("/admin/authentication?saved=1", ""); response.Code != 200 ||
+			!strings.Contains(response.Body.String(), "Policy Test") || strings.Contains(response.Body.String(), "<dialog") {
+			t.Fatalf("saved policy summary status=%d", response.Code)
+		}
+		if response := post("/admin/authentication", form); response.Code != 409 || !strings.Contains(response.Body.String(), "<dialog") {
 			t.Fatalf("stale policy update status=%d", response.Code)
 		}
 		policy, err := repository.AuthenticationPolicy(ctx, authCfg)

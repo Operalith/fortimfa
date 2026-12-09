@@ -25,6 +25,7 @@ func (s *Server) adminAuthentication(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	data := s.basePage(r, "Authentication policy")
+	data.PolicyDialog = post || r.URL.Query().Get("edit") == "1"
 	render := func(status int, problem string) {
 		data.Policy = policy
 		data.Error = problem

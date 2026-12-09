@@ -243,6 +243,7 @@ type pageData struct {
 	NewAdmin         store.Admin
 	AddAdmin         bool
 	Policy           store.AuthenticationPolicy
+	PolicyDialog     bool
 	AuthNavigation   auditNavigation
 	AuditNavigation  auditNavigation
 	Dashboard        store.Dashboard

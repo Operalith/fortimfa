@@ -57,15 +57,37 @@
 
 {{define "authentication"}}
 {{template "admin-nav" .}}
-{{template "message" .}}
+{{if not .PolicyDialog}}{{template "message" .}}{{end}}
 <div class="two-column">
   <section class="panel">
-    <h2>Sign-in and MFA settings</h2>
+    <div class="panel-head">
+      <h2>Sign-in and MFA settings</h2>
+      <a class="button" href="/admin/authentication?edit=1">Edit policy</a>
+    </div>
+    <dl>
+      <div><dt>Authenticator label</dt><dd>{{.Policy.TOTPIssuer}}</dd></div>
+      <div><dt>Authenticator clock skew</dt><dd>{{if .Policy.TOTPSkew}}±{{.Policy.TOTPSkew}} × 30 seconds{{else}}Current window only{{end}}</dd></div>
+      <div><dt>Failed attempts before lockout</dt><dd>{{.Policy.MaxFailedAttempts}}</dd></div>
+      <div><dt>Lockout duration</dt><dd>{{.Policy.LockoutDuration}}</dd></div>
+      <div><dt>Rate limit per minute</dt><dd>{{.Policy.RateLimitPerMinute}}</dd></div>
+    </dl>
+  </section>
+  <section class="panel">
+    <h2>Authentication connections</h2>
+    <p class="muted">These settings apply to user sign-in through the portal and RADIUS. Manage directory connections and RADIUS clients separately.</p>
+    <p><a href="/admin/directory">LDAP sources</a></p>
+    <p><a href="/admin/radius">RADIUS / FortiGate</a></p>
+  </section>
+</div>
+{{if .PolicyDialog}}
+<dialog class="editor-dialog" data-dialog-close="/admin/authentication" aria-labelledby="policy-editor-title" open>
+    <h2 id="policy-editor-title">Edit authentication policy</h2>
+    {{template "message" .}}
     <form method="post" action="/admin/authentication">
       <input type="hidden" name="_csrf" value="{{.CSRF}}">
       <input type="hidden" name="version" value="{{.Policy.Version}}">
       <label>Authenticator label
-        <input name="issuer" value="{{.Policy.TOTPIssuer}}" maxlength="100" required>
+        <input name="issuer" value="{{.Policy.TOTPIssuer}}" maxlength="100" required autofocus>
         <small class="muted">Shown in the authenticator for new enrollments.</small>
       </label>
       <label>Authenticator clock skew
@@ -83,16 +105,13 @@
         <input type="number" name="rate_limit" value="{{.Policy.RateLimitPerMinute}}" min="1" max="1000" required>
         <small class="muted">Applies per username, source IP and sign-in channel.</small>
       </label>
-      <div class="editor-actions"><button>Save authentication policy</button></div>
+      <div class="editor-actions">
+        <a class="button secondary" href="/admin/authentication">Cancel</a>
+        <button>Save authentication policy</button>
+      </div>
     </form>
-  </section>
-  <section class="panel">
-    <h2>Authentication connections</h2>
-    <p class="muted">These settings apply to user sign-in through the portal and RADIUS. Manage directory connections and RADIUS clients separately.</p>
-    <p><a href="/admin/directory">LDAP sources</a></p>
-    <p><a href="/admin/radius">RADIUS / FortiGate</a></p>
-  </section>
-</div>
+</dialog>
+{{end}}
 {{template "foot" .}}
 {{end}}
 
