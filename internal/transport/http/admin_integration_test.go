@@ -132,4 +132,40 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	if _, err := repository.MFA(ctx, user.ID); err != store.ErrNotFound {
 		t.Fatalf("MFA remained after reset: %v", err)
 	}
+
+	sourceName := fmt.Sprintf("directory-test-%d", suffix)
+	const encryptedPassword = "sentinel-encrypted-password"
+	sourceID, err := repository.CreateLDAPSource(ctx, store.DirectorySource{
+		Name: sourceName, Host: "directory.example.test", Port: 389, TLSMode: "starttls",
+		BaseDN: "DC=example,DC=test", BindDN: "bind@example.test", BindPasswordCiphertext: encryptedPassword,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM directory_sources WHERE id=$1", sourceID) }()
+	request = httptest.NewRequest("GET", "http://example.test/admin/directory?id="+sourceID, nil)
+	request.AddCookie(cookie)
+	response = httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "Verify connection and save") ||
+		!strings.Contains(response.Body.String(), "DC=example,DC=test") || strings.Contains(response.Body.String(), encryptedPassword) {
+		t.Fatalf("LDAP settings rendered incorrectly, status=%d", response.Code)
+	}
+	request = httptest.NewRequest("GET", "http://example.test/admin/users", nil)
+	request.AddCookie(cookie)
+	response = httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), sourceName) ||
+		!strings.Contains(response.Body.String(), "/admin/users/register-ad") {
+		t.Fatalf("AD registration form missing, status=%d", response.Code)
+	}
+	form = url.Values{"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "identity": {"invalid user"}}
+	request = httptest.NewRequest("POST", "http://example.test/admin/users/register-ad", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(cookie)
+	response = httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != 400 {
+		t.Fatalf("invalid AD identity submission status=%d", response.Code)
+	}
 }

@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +78,50 @@ func TestRecoveryCodesRegenerationAndTOTPReplayAreAtomic(t *testing.T) {
 	}
 	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, 101); !ok {
 		t.Fatal("new TOTP step rejected")
+	}
+}
+
+func TestRegisterMultipleDirectoryUsers(t *testing.T) {
+	repository, pool := integrationStore(t)
+	ctx := context.Background()
+	name := fmt.Sprintf("ad-test-%d", time.Now().UnixNano())
+	sourceID, err := repository.CreateLDAPSource(ctx, store.DirectorySource{
+		Name: name, Host: "directory.example.test", Port: 389, TLSMode: "starttls",
+		BaseDN: "DC=example,DC=test", BindDN: "bind@example.test", BindPasswordCiphertext: "test-ciphertext",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE source_id=$1", sourceID)
+		_, _ = pool.Exec(ctx, "DELETE FROM directory_sources WHERE id=$1", sourceID)
+	})
+	source, err := repository.DirectorySourceByID(ctx, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, username := range []string{name + "-first", name + "-second"} {
+		if _, err := repository.RegisterLDAPUser(ctx, source, username); err != nil {
+			t.Fatal(err)
+		}
+		user, err := repository.UserByUsername(ctx, username)
+		if err != nil || user.SourceType != "active_directory" || user.PasswordHash != nil || user.MFAStatus != "not_enrolled" {
+			t.Fatalf("invalid AD enrollment record for %s: %v", username, err)
+		}
+	}
+	if _, err := repository.CreateLocalUser(ctx, strings.ToUpper(name+"-first"), "", "test-hash"); !errors.Is(err, store.ErrUsernameTaken) {
+		t.Fatalf("local account duplicated an AD login: %v", err)
+	}
+
+	current := source
+	current.Name += "-updated"
+	if err := repository.UpdateLDAPSource(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.UpdateLDAPSource(ctx, source); !errors.Is(err, store.ErrDirectoryChanged) {
+		t.Fatalf("a stale source edit was accepted: %v", err)
+	}
+	if _, err := repository.RegisterLDAPUser(ctx, source, name+"-stale"); !errors.Is(err, store.ErrDirectoryChanged) {
+		t.Fatalf("registration against stale settings was accepted: %v", err)
 	}
 }

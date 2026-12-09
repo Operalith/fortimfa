@@ -7,40 +7,85 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) DirectorySourceByID(ctx context.Context, id string) (DirectorySource, error) {
+var ErrDirectoryChanged = errors.New("directory settings changed, reload and retry")
+
+const directorySelect = `SELECT id,name,type,host,port,COALESCE(base_dn,''),COALESCE(bind_dn,''),
+	COALESCE(bind_password_ciphertext,''),COALESCE(user_search_filter,''),tls_mode,COALESCE(ca_certificate_pem,''),
+	connect_timeout_seconds,is_active,updated_at FROM directory_sources`
+
+func scanDirectory(row pgx.Row) (DirectorySource, error) {
 	var source DirectorySource
-	err := s.db.QueryRow(ctx, `SELECT id,name,type,host,port,COALESCE(base_dn,''),COALESCE(bind_dn,''),
-		COALESCE(bind_password_ciphertext,''),COALESCE(user_search_filter,''),tls_mode,COALESCE(ca_certificate_pem,''),
-		connect_timeout_seconds,is_active FROM directory_sources WHERE id=$1`, id).Scan(
+	err := row.Scan(
 		&source.ID, &source.Name, &source.Type, &source.Host, &source.Port, &source.BaseDN, &source.BindDN,
 		&source.BindPasswordCiphertext, &source.UserSearchFilter, &source.TLSMode, &source.CACertificatePEM,
-		&source.ConnectTimeoutSeconds, &source.IsActive)
+		&source.ConnectTimeoutSeconds, &source.IsActive, &source.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return source, ErrNotFound
 	}
 	return source, err
 }
 
-func (s *Store) CreateLDAPSource(ctx context.Context, source DirectorySource) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO directory_sources
+func (s *Store) DirectorySourceByID(ctx context.Context, id string) (DirectorySource, error) {
+	return scanDirectory(s.db.QueryRow(ctx, directorySelect+` WHERE id=$1`, id))
+}
+
+func (s *Store) ListADSources(ctx context.Context) ([]DirectorySource, error) {
+	rows, err := s.db.Query(ctx, `SELECT id,name,host,port,tls_mode,is_active
+		FROM directory_sources WHERE type='active_directory' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectorySource, error) {
+		var source DirectorySource
+		err := row.Scan(&source.ID, &source.Name, &source.Host, &source.Port, &source.TLSMode, &source.IsActive)
+		return source, err
+	})
+}
+
+func (s *Store) CreateLDAPSource(ctx context.Context, source DirectorySource) (string, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `INSERT INTO directory_sources
 		(name,type,host,port,base_dn,bind_dn,bind_password_ciphertext,ca_certificate_pem,tls_mode)
-		VALUES($1,'active_directory',$2,$3,$4,$5,$6,NULLIF($7,''),$8)`,
-		source.Name, source.Host, source.Port, source.BaseDN, source.BindDN, source.BindPasswordCiphertext, source.CACertificatePEM, source.TLSMode)
+		VALUES($1,'active_directory',$2,$3,$4,$5,$6,NULLIF($7,''),$8) RETURNING id`,
+		source.Name, source.Host, source.Port, source.BaseDN, source.BindDN,
+		source.BindPasswordCiphertext, source.CACertificatePEM, source.TLSMode).Scan(&id)
+	return id, err
+}
+
+func (s *Store) UpdateLDAPSource(ctx context.Context, source DirectorySource) error {
+	tag, err := s.db.Exec(ctx, `UPDATE directory_sources SET name=$3,host=$4,port=$5,base_dn=$6,bind_dn=$7,
+		bind_password_ciphertext=$8,ca_certificate_pem=NULLIF($9,''),tls_mode=$10
+		WHERE id=$1 AND updated_at=$2 AND type='active_directory'`,
+		source.ID, source.UpdatedAt, source.Name, source.Host, source.Port, source.BaseDN, source.BindDN,
+		source.BindPasswordCiphertext, source.CACertificatePEM, source.TLSMode)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrDirectoryChanged
+	}
 	return err
 }
 
 func (s *Store) AddLDAPUser(ctx context.Context, sourceName, username string) error {
-	tag, err := s.db.Exec(ctx, `INSERT INTO users (username,source_id,preferred_channel,sms_enabled)
-		SELECT lower($2),id,'totp',false FROM directory_sources
-		WHERE name=$1 AND type='active_directory' AND is_active
-		AND NOT EXISTS (SELECT 1 FROM users WHERE lower(username)=lower($2))`, sourceName, username)
+	source, err := scanDirectory(s.db.QueryRow(ctx, directorySelect+` WHERE name=$1 AND type='active_directory' AND is_active`, sourceName))
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("active directory source missing or username already registered")
-	}
-	return nil
+	_, err = s.RegisterLDAPUser(ctx, source, username)
+	return err
+}
+
+func (s *Store) RegisterLDAPUser(ctx context.Context, source DirectorySource, username string) (string, error) {
+	var id string
+	err := s.createUser(ctx, username, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO users (username,source_id,preferred_channel,sms_enabled)
+			SELECT lower($1),id,'totp',false FROM directory_sources
+			 WHERE id=$2 AND updated_at=$3 AND type='active_directory' AND is_active FOR SHARE
+			RETURNING id`, username, source.ID, source.UpdatedAt).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrDirectoryChanged
+		}
+		return err
+	})
+	return id, err
 }
 
 func (s *Store) CreateRadiusClient(ctx context.Context, name, ip, description, encryptedSecret string) (RadiusClient, error) {

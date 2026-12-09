@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,67 +19,152 @@ func (s *Service) authenticateLDAP(ctx context.Context, source store.DirectorySo
 	if !source.IsActive || password == "" || strings.ContainsRune(password, '\x00') {
 		return false
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: source.Host}
-	if source.CACertificatePEM != "" {
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			return false
-		}
-		if !pool.AppendCertsFromPEM([]byte(source.CACertificatePEM)) {
-			return false
-		}
-		tlsConfig.RootCAs = pool
-	}
-	timeout := time.Duration(source.ConnectTimeoutSeconds) * time.Second
-	dialer := &net.Dialer{Timeout: timeout}
-	scheme := "ldap"
-	if source.TLSMode == "ldaps" {
-		scheme = "ldaps"
-	}
-	conn, err := ldap.DialURL(fmt.Sprintf("%s://%s:%d", scheme, source.Host, source.Port),
-		ldap.DialWithDialer(dialer), ldap.DialWithTLSConfig(tlsConfig))
+	conn, err := s.bindDirectory(ctx, source)
 	if err != nil {
 		s.metrics.LDAPFailure.Add(1)
 		return false
 	}
 	defer conn.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetTimeout(time.Until(deadline))
-	} else {
-		conn.SetTimeout(timeout)
+	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})
+	if err != nil {
+		s.metrics.LDAPFailure.Add(1)
+		return false
 	}
+	return conn.Bind(entry.DN, password) == nil
+}
+
+// VerifyADSource checks the service bind and search base before saving a directory source.
+func (s *Service) VerifyADSource(ctx context.Context, source store.DirectorySource) error {
+	conn, err := s.bindManagedAD(ctx, source)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = searchDirectory(conn, source, ldap.ScopeBaseObject, "(objectClass=*)", []string{"1.1"})
+	if err != nil {
+		return errors.New("LDAP bind succeeded, but the base DN is missing or unreadable")
+	}
+	return nil
+}
+
+// LookupADUser resolves one enabled AD account to its FortiMFA login name.
+func (s *Service) LookupADUser(ctx context.Context, source store.DirectorySource, identity string) (string, error) {
+	conn, err := s.bindManagedAD(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	attribute := "sAMAccountName"
+	if strings.Contains(identity, "@") {
+		attribute = "userPrincipalName"
+	}
+	filter := "(&(objectClass=user)(objectCategory=person)(" + attribute + "=" + ldap.EscapeFilter(identity) + "))"
+	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, filter, []string{attribute, "sAMAccountName", "userAccountControl"})
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(entry.GetEqualFoldAttributeValue(attribute), identity) {
+		return "", errors.New("LDAP did not return the exact requested account")
+	}
+	flags, err := strconv.ParseUint(entry.GetEqualFoldAttributeValue("userAccountControl"), 10, 32)
+	if err != nil || flags&2 != 0 {
+		return "", errors.New("the AD account is disabled or its status is unreadable")
+	}
+	username := strings.ToLower(entry.GetEqualFoldAttributeValue("sAMAccountName"))
+	if username == "" || len(username) > 150 || strings.ContainsAny(username, "@\\/ \t\r\n\x00") {
+		return "", errors.New("the account has no usable AD short username")
+	}
+	runtimeEntry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})
+	if err != nil || !strings.EqualFold(entry.DN, runtimeEntry.DN) {
+		return "", errors.New("the login search filter does not resolve the same AD account")
+	}
+	return username, nil
+}
+
+func (s *Service) bindManagedAD(ctx context.Context, source store.DirectorySource) (*ldap.Conn, error) {
+	if !source.IsActive || source.Type != "active_directory" ||
+		(source.TLSMode != "ldaps" && source.TLSMode != "starttls") ||
+		source.BindDN == "" || source.BindPasswordCiphertext == "" {
+		return nil, errors.New("an active AD source with StartTLS or LDAPS and a service account is required")
+	}
+	return s.bindDirectory(ctx, source)
+}
+
+func (s *Service) bindDirectory(ctx context.Context, source store.DirectorySource) (*ldap.Conn, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: source.Host}
+	if source.CACertificatePEM != "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil || !pool.AppendCertsFromPEM([]byte(source.CACertificatePEM)) {
+			return nil, errors.New("unable to load the LDAP CA certificate")
+		}
+		tlsConfig.RootCAs = pool
+	}
+	timeout := time.Duration(source.ConnectTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	dialer := &net.Dialer{Deadline: deadline}
+	socket, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(source.Host, strconv.Itoa(source.Port)))
+	if err != nil {
+		return nil, errors.New("unable to reach the LDAP server")
+	}
+	if err := socket.SetDeadline(deadline); err != nil {
+		_ = socket.Close()
+		return nil, errors.New("unable to set an LDAP connection deadline")
+	}
+	if source.TLSMode == "ldaps" {
+		secure := tls.Client(socket, tlsConfig)
+		if err := secure.HandshakeContext(ctx); err != nil {
+			_ = socket.Close()
+			return nil, errors.New("LDAPS certificate or TLS handshake validation failed")
+		}
+		socket = secure
+	}
+	conn := ldap.NewConn(socket, source.TLSMode == "ldaps")
+	conn.Start()
+	conn.SetTimeout(timeout)
 	if source.TLSMode == "starttls" {
 		if err := conn.StartTLS(tlsConfig); err != nil {
-			s.metrics.LDAPFailure.Add(1)
-			return false
+			_ = conn.Close()
+			return nil, errors.New("LDAP StartTLS certificate or handshake validation failed")
 		}
 	}
 	bindPassword := ""
 	if source.BindPasswordCiphertext != "" {
 		plain, err := s.cipher.Decrypt(source.BindPasswordCiphertext)
 		if err != nil {
-			s.metrics.LDAPFailure.Add(1)
-			return false
+			_ = conn.Close()
+			return nil, errors.New("unable to read the saved LDAP bind password")
 		}
 		bindPassword = string(plain)
+		clear(plain)
 	}
 	if source.BindDN != "" {
 		if err := conn.Bind(source.BindDN, bindPassword); err != nil {
-			s.metrics.LDAPFailure.Add(1)
-			return false
+			_ = conn.Close()
+			return nil, errors.New("LDAP service account bind failed")
 		}
 	}
-	filter := renderLDAPFilter(source.UserSearchFilter, username)
-	request := ldap.NewSearchRequest(source.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, int(timeout.Seconds()), false, filter, []string{"dn"}, nil)
+	return conn, nil
+}
+
+func searchDirectory(conn *ldap.Conn, source store.DirectorySource, scope int, filter string, attributes []string) (*ldap.Entry, error) {
+	request := ldap.NewSearchRequest(source.BaseDN, scope, ldap.NeverDerefAliases, 2, source.ConnectTimeoutSeconds, false, filter, attributes, nil)
 	result, err := conn.Search(request)
-	if err != nil || len(result.Entries) != 1 {
-		s.metrics.LDAPFailure.Add(1)
-		return false
+	if err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+			return nil, errors.New("the LDAP search matched multiple entries")
+		}
+		return nil, errors.New("LDAP search failed")
 	}
-	if err := conn.Bind(result.Entries[0].DN, password); err != nil {
-		return false
+	if len(result.Entries) != 1 {
+		return nil, fmt.Errorf("the LDAP search matched %d entries; expected one", len(result.Entries))
 	}
-	return true
+	return result.Entries[0], nil
 }
 
 func renderLDAPFilter(template, username string) string {

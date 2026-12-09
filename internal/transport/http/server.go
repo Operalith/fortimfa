@@ -229,21 +229,24 @@ func remoteIP(r *nethttp.Request) string {
 }
 
 type pageData struct {
-	Title         string
-	Actor         actor
-	CSRF          string
-	Error         string
-	Notice        string
-	Dashboard     store.Dashboard
-	Users         []store.User
-	User          store.User
-	MFA           store.MFACredential
-	AuthEvents    []store.AuthEvent
-	AuditEvents   []store.AuditEvent
-	RadiusClients []store.RadiusClient
-	RecoveryCodes []string
-	ManualSecret  string
-	Config        Config
+	Title            string
+	Actor            actor
+	CSRF             string
+	Error            string
+	Notice           string
+	Dashboard        store.Dashboard
+	Users            []store.User
+	Query            string
+	DirectorySources []store.DirectorySource
+	Directory        store.DirectorySource
+	User             store.User
+	MFA              store.MFACredential
+	AuthEvents       []store.AuthEvent
+	AuditEvents      []store.AuditEvent
+	RadiusClients    []store.RadiusClient
+	RecoveryCodes    []string
+	ManualSecret     string
+	Config           Config
 }
 
 func (s *Server) render(w nethttp.ResponseWriter, status int, page string, data pageData) {

@@ -31,25 +31,15 @@ printf '%s\n' 'choose-a-long-unique-password' | \
 
 Open `http://localhost:8080/admin/login`. Create a local test user, then ask that user to open `http://localhost:8080/portal/login`, authenticate with the local primary password, scan the QR code, confirm a current code, and save the recovery codes.
 
-## Provision one AD pilot user
+## Provision AD pilot users
 
-Use the DC hostname from its TLS certificate and obtain the CA certificate or self-signed server certificate through an authenticated channel. The bind account needs read/search permissions only. Keep the bind password out of command arguments and history.
+1. Sign in as a super administrator and open **LDAP**. Select an existing source or add a new one. Use the server hostname from the TLS certificate, the AD search base, and a read-only service account. Choose **LDAP with StartTLS** (default TCP 389) or **LDAPS** (default TCP 636). Paste a verified CA certificate if the server is outside the system trust store.
+2. Select **Verify connection and save**. FortiMFA verifies the certificate, service bind and base DN before saving. To reuse a saved bind password, leave the field blank while keeping the endpoint, transport, bind account and CA the same.
+3. In **Users → Register AD user**, select the directory and enter the exact AD short username (sAMAccountName) or UPN. Repeat for each designated account. FortiMFA registers the matching enabled account with its AD short username.
+4. Ask each pilot user to sign in at `/portal/login` using that short username and their AD password, scan the QR code, confirm the authenticator code and securely store the recovery codes.
+5. For an AD-only multi-user RADIUS pilot, set `RADIUS_REQUIRE_DIRECTORY=true` and leave `RADIUS_PILOT_USERNAME` empty. Keep the FortiGate policy limited to the pilot traffic. For a single-user pilot, set `RADIUS_PILOT_USERNAME` to the designated short username.
 
-```bash
-read -rs -p 'LDAPS bind password: ' bind_password; printf '\n'
-printf '%s\n' "$bind_password" | docker compose run --rm -T --no-deps \
-  -v "$(pwd)/secrets/ldap-ca.pem:/run/ldap-ca.pem:ro" app directory create \
-  --name 'AD pilot' --host dc.example.test --base-dn 'DC=example,DC=test' \
-  --bind-dn 'radius-bind@example.test' --ca-file /run/ldap-ca.pem --secret-stdin
-unset bind_password
-docker compose exec -T app fortimfa directory add-user --name 'AD pilot' --username ad-pilot
-```
-
-The operator enrolls only the designated AD user. That user signs in to `/portal/login` with their ordinary AD password and completes TOTP setup. The service account is only for LDAP lookup.
-
-After confirming enrollment, set `RADIUS_PILOT_USERNAME` to that AD username and `RADIUS_REQUIRE_DIRECTORY=true` to prevent local accounts from authenticating through RADIUS. Local admin sign-in and existing enrollment records are independent of this setting. Adding one AD account does not import the directory or enable other users.
-
-Use `directory create --starttls` for LDAP on TCP 389 with certificate validation. For an isolated non-production pilot, `--allow-plaintext` selects unencrypted LDAP on the same port. Remove `--ca-file` and the certificate mount in plaintext mode. Both bind and user passwords travel without transport encryption in that mode.
+The CLI `fortimfa directory create` and `fortimfa directory add-user` commands are available for scripted provisioning.
 
 ## EAP-TTLS pilot
 

@@ -1,0 +1,89 @@
+{{define "directory"}}
+{{template "admin-nav" .}}
+{{template "message" .}}
+<div class="two-column">
+  <section class="panel">
+    <div class="panel-head"><h2>Directory sources</h2><a href="/admin/directory">Add source</a></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Endpoint</th><th>Transport</th><th>Status</th></tr></thead>
+        <tbody>
+          {{range .DirectorySources}}
+          <tr>
+            <td><a href="/admin/directory?id={{.ID}}">{{.Name}}</a></td>
+            <td>{{.Host}} · {{.Port}}</td>
+            <td>{{.TLSMode}}</td>
+            <td>{{if .IsActive}}Active{{else}}Disabled{{end}}</td>
+          </tr>
+          {{else}}
+          <tr><td class="empty" colspan="4">No AD sources configured.</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>{{if .Directory.ID}}Edit source{{else}}Add AD source{{end}}</h2>
+    <form method="post" action="/admin/directory">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      {{if .Directory.ID}}
+      <input type="hidden" name="id" value="{{.Directory.ID}}">
+      <input type="hidden" name="version" value="{{.Directory.UpdatedAt.UnixMicro}}">
+      {{end}}
+      <label>Name <input name="name" value="{{.Directory.Name}}" maxlength="100" required></label>
+      <label>Server hostname <input name="host" value="{{.Directory.Host}}" maxlength="255" required></label>
+      <label>Transport
+        <select name="tls_mode">
+          <option value="starttls" {{if eq .Directory.TLSMode "starttls"}}selected{{end}}>LDAP with StartTLS</option>
+          <option value="ldaps" {{if eq .Directory.TLSMode "ldaps"}}selected{{end}}>LDAPS</option>
+        </select>
+      </label>
+      <label>TCP port <input type="number" name="port" min="1" max="65535" value="{{if .Directory.ID}}{{.Directory.Port}}{{end}}" placeholder="389 for StartTLS, 636 for LDAPS"></label>
+      <label>Base DN <input name="base_dn" value="{{.Directory.BaseDN}}" maxlength="2048" placeholder="DC=example,DC=test" required></label>
+      <label>Bind account (DN or UPN) <input name="bind_dn" value="{{.Directory.BindDN}}" maxlength="2048" required></label>
+      <label>Bind password <input type="password" name="bind_password" autocomplete="new-password" maxlength="8192" {{if .Directory.ID}}placeholder="Keep saved password"{{else}}required{{end}}></label>
+      <label>CA certificate (PEM)
+        <textarea name="ca_certificate_pem" rows="4" maxlength="65536" spellcheck="false">{{.Directory.CACertificatePEM}}</textarea>
+        <small class="muted">Leave blank to use the system trust store.</small>
+      </label>
+      <button>Verify connection and save</button>
+    </form>
+  </section>
+</div>
+{{template "foot" .}}
+{{end}}
+
+{{define "user-registration"}}
+<aside>
+  {{if eq .Actor.Role "super_admin"}}
+  <section class="panel">
+    <h2>Register AD user</h2>
+    {{if .DirectorySources}}
+    <form method="post" action="/admin/users/register-ad">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <label>Directory source
+        <select name="source_id" required>
+          {{range .DirectorySources}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+        </select>
+      </label>
+      <label>AD username or UPN <input name="identity" placeholder="username or username@example.test" autocomplete="off" maxlength="254" required></label>
+      <button>Register AD user</button>
+    </form>
+    <p class="small">The user signs in to the enrollment portal with their AD short username and password to activate MFA.</p>
+    {{else}}
+    <a href="/admin/directory">Configure an AD source</a>
+    {{end}}
+  </section>
+  {{end}}
+  <section class="panel">
+    <h2>Create local user</h2>
+    <form method="post" action="/admin/users/create">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <label>Username <input name="username" required></label>
+      <label>Display name <input name="display_name"></label>
+      <label>Primary password <input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
+      <button>Create local user</button>
+    </form>
+  </section>
+</aside>
+{{end}}

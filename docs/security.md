@@ -30,7 +30,7 @@ Back up `ENCRYPTION_KEY` separately and securely. Losing it makes TOTP, LDAP bin
 ## Known residual risks
 
 - The admin panel has one effective `super_admin` role in the MVP; existing role values are displayed but route-level read-only policy is not implemented.
-- LDAP source creation and user synchronization are not exposed in the UI.
+- AD source management and explicit user registration require a super administrator. Bulk directory synchronization is a future milestone.
 - Session revocation is database-backed but expired sessions are not yet cleaned by a scheduled job.
 - Rate limiting depends on Redis and fails closed when Redis is unavailable.
 - Audit and authentication tables need an operator-defined retention/export policy.

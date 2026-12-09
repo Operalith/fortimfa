@@ -20,8 +20,12 @@ func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.adminUsers(w, r)
 	case "/admin/users/create":
 		s.adminCreateUser(w, r)
+	case "/admin/users/register-ad":
+		s.adminRegisterADUser(w, r)
 	case "/admin/users/action":
 		s.adminUserAction(w, r)
+	case "/admin/directory":
+		s.adminDirectory(w, r)
 	case "/admin/radius":
 		s.adminRadius(w, r)
 	case "/admin/audit":
@@ -55,14 +59,32 @@ func (s *Server) adminUsers(w nethttp.ResponseWriter, r *nethttp.Request) {
 		w.WriteHeader(405)
 		return
 	}
+	s.renderUsers(w, r, nethttp.StatusOK, "")
+}
+
+func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, status int, problem string) {
 	data := s.basePage(r, "Users")
-	users, err := s.cfg.Store.ListUsers(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), 200)
+	data.Query = strings.TrimSpace(r.URL.Query().Get("q"))
+	users, err := s.cfg.Store.ListUsers(r.Context(), data.Query, 200)
 	if err != nil {
 		nethttp.Error(w, "users unavailable", 500)
 		return
 	}
 	data.Users = users
-	s.render(w, 200, "users", data)
+	if data.Actor.Role == "super_admin" {
+		sources, err := s.cfg.Store.ListADSources(r.Context())
+		if err != nil {
+			nethttp.Error(w, "LDAP settings unavailable", nethttp.StatusInternalServerError)
+			return
+		}
+		for _, source := range sources {
+			if source.IsActive && (source.TLSMode == "ldaps" || source.TLSMode == "starttls") {
+				data.DirectorySources = append(data.DirectorySources, source)
+			}
+		}
+	}
+	data.Error = problem
+	s.render(w, status, "users", data)
 }
 func (s *Server) adminCreateUser(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodPost {

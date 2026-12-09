@@ -10,6 +10,7 @@ import (
 )
 
 var ErrNotFound = errors.New("not found")
+var ErrUsernameTaken = errors.New("username already registered")
 
 const userSelect = `SELECT u.id, u.username, COALESCE(u.display_name,''), u.status, u.source_id,
 	COALESCE(ds.type,'local'), u.local_password_hash, u.failed_attempts, u.locked_until,
@@ -40,12 +41,31 @@ func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
 
 func (s *Store) CreateLocalUser(ctx context.Context, username, displayName, passwordHash string) (User, error) {
 	var id string
-	err := s.db.QueryRow(ctx, `INSERT INTO users(username, display_name, local_password_hash, preferred_channel, sms_enabled)
-		VALUES(lower($1), NULLIF($2,''), $3, 'totp', false) RETURNING id`, username, displayName, passwordHash).Scan(&id)
+	err := s.createUser(ctx, username, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO users(username, display_name, local_password_hash, preferred_channel, sms_enabled)
+			VALUES(lower($1), NULLIF($2,''), $3, 'totp', false) RETURNING id`, username, displayName, passwordHash).Scan(&id)
+	})
 	if err != nil {
 		return User{}, fmt.Errorf("create local user: %w", err)
 	}
 	return s.UserByID(ctx, id)
+}
+
+func (s *Store) createUser(ctx context.Context, username string, insert func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Login names share one namespace across local and directory accounts.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 0))`, username); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE lower(username)=lower($1))`, username).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return ErrUsernameTaken
+		}
+		return insert(tx)
+	})
 }
 
 func (s *Store) ListUsers(ctx context.Context, query string, limit int) ([]User, error) {

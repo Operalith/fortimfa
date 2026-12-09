@@ -25,7 +25,7 @@ PostgreSQL stores users, Argon2id administrator/local-user password hashes, AES-
 - Recovery codes: ten high-entropy, hash-only, single-use codes; implemented.
 - OTP replay prevention, rate limiting, lockout, encrypted secrets: implemented.
 - Local primary users: implemented and managed in the admin panel.
-- LDAP/AD primary verification: implemented for associated users; web configuration/synchronization is a next milestone.
+- LDAP/AD: configure and verify a source in the admin panel, then register individual AD accounts from **Users**.
 - Classic RADIUS PAP with `password,TOTP`: implemented and protocol-tested.
 - FortiGate captive portal: uses the PAP endpoint. See the [isolated pilot](docs/fortigate-integration.md#captive-portal-pilot).
 - EAP-TTLS/PAP: optional FreeRADIUS gateway with an integration test. Live FortiGate/FortiClient interoperability remains a release gate.

@@ -30,6 +30,7 @@ type DirectorySource struct {
 	CACertificatePEM       string
 	ConnectTimeoutSeconds  int
 	IsActive               bool
+	UpdatedAt              time.Time
 }
 
 type Admin struct {

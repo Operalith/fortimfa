@@ -104,7 +104,7 @@ func directoryCommand(args []string) {
 	}
 	repository := store.New(db)
 	if args[0] == "create" {
-		err = repository.CreateLDAPSource(ctx, source)
+		_, err = repository.CreateLDAPSource(ctx, source)
 	} else {
 		err = repository.AddLDAPUser(ctx, source.Name, username)
 	}
