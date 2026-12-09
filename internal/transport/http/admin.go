@@ -1,7 +1,6 @@
 package http
 
 import (
-	"net"
 	nethttp "net/http"
 	"strings"
 
@@ -40,7 +39,8 @@ func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 func (s *Server) basePage(r *nethttp.Request, title string) pageData {
-	return pageData{Title: title, Actor: actorFrom(r), CSRF: s.csrf(r), Config: s.cfg}
+	section, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/admin/"), "/")
+	return pageData{Title: title, Section: section, Actor: actorFrom(r), CSRF: s.csrf(r), Config: s.cfg}
 }
 func (s *Server) adminDashboard(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodGet {
@@ -133,49 +133,6 @@ func (s *Server) adminUserAction(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	nethttp.Redirect(w, r, "/admin/users", 303)
-}
-func (s *Server) adminRadius(w nethttp.ResponseWriter, r *nethttp.Request) {
-	if r.Method == nethttp.MethodPost {
-		ip := strings.TrimSpace(r.FormValue("ip_address"))
-		if net.ParseIP(ip) == nil {
-			nethttp.Error(w, "invalid IP address", 400)
-			return
-		}
-		secret := r.FormValue("shared_secret")
-		if len(secret) < 16 {
-			nethttp.Error(w, "shared secret must be at least 16 characters", 400)
-			return
-		}
-		encrypted, err := s.cfg.Cipher.Encrypt([]byte(secret))
-		if err != nil {
-			nethttp.Error(w, "encryption failed", 500)
-			return
-		}
-		client, err := s.cfg.Store.CreateRadiusClient(r.Context(), strings.TrimSpace(r.FormValue("name")), ip, strings.TrimSpace(r.FormValue("description")), encrypted)
-		if err != nil {
-			nethttp.Error(w, "unable to save RADIUS client", 400)
-			return
-		}
-		a := actorFrom(r)
-		_ = s.cfg.Store.Audit(r.Context(), "admin", a.ID, "radius_client.create", "radius_client", client.ID, "success", remoteIP(r), map[string]any{"ip": ip})
-		nethttp.Redirect(w, r, "/admin/radius", 303)
-		return
-	}
-	if r.Method != nethttp.MethodGet {
-		w.WriteHeader(405)
-		return
-	}
-	data := s.basePage(r, "RADIUS / FortiGate")
-	clients, err := s.cfg.Store.ListRadiusClients(r.Context())
-	if err != nil {
-		nethttp.Error(w, "RADIUS clients unavailable", 500)
-		return
-	}
-	for i := range clients {
-		clients[i].SharedSecretCiphertext = ""
-	}
-	data.RadiusClients = clients
-	s.render(w, 200, "radius", data)
 }
 func (s *Server) adminAudit(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodGet {

@@ -96,4 +96,5 @@ type RadiusClient struct {
 	Description            string
 	SharedSecretCiphertext string
 	IsActive               bool
+	UpdatedAt              time.Time
 }

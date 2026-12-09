@@ -230,6 +230,7 @@ func remoteIP(r *nethttp.Request) string {
 
 type pageData struct {
 	Title            string
+	Section          string
 	Actor            actor
 	CSRF             string
 	Error            string
@@ -246,6 +247,8 @@ type pageData struct {
 	AuthEvents       []store.AuthEvent
 	AuditEvents      []store.AuditEvent
 	RadiusClients    []store.RadiusClient
+	RadiusClient     store.RadiusClient
+	RadiusDialog     bool
 	RecoveryCodes    []string
 	ManualSecret     string
 	Config           Config

@@ -1,0 +1,66 @@
+{{define "radius"}}
+{{template "admin-nav" .}}
+{{if not .RadiusDialog}}{{template "message" .}}{{end}}
+<section class="panel">
+  <div class="panel-head">
+    <h2>Allowed RADIUS clients</h2>
+    {{if eq .Actor.Role "super_admin"}}<a class="button" href="/admin/radius?add=1">Add RADIUS client</a>{{end}}
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Name</th><th scope="col">Source IP</th><th scope="col">Description</th><th scope="col">Status</th>{{if eq .Actor.Role "super_admin"}}<th scope="col">Actions</th>{{end}}</tr>
+      </thead>
+      <tbody>
+        {{range .RadiusClients}}
+        <tr>
+          <td><strong>{{.Name}}</strong></td>
+          <td><code>{{.IPAddress}}</code></td>
+          <td>{{.Description}}</td>
+          <td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}Active{{else}}Disabled{{end}}</span></td>
+          {{if eq $.Actor.Role "super_admin"}}<td><a class="button small-button" href="/admin/radius?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a></td>{{end}}
+        </tr>
+        {{else}}
+        <tr><td class="empty" colspan="{{if eq .Actor.Role "super_admin"}}5{{else}}4{{end}}">No RADIUS clients configured.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel radius-policy">
+  <h2>RADIUS sign-in</h2>
+  <dl>
+    <div><dt>Accounts</dt><dd>{{if .Config.Radius.RequireDirectory}}Directory users{{else}}Local and directory users{{end}}</dd></div>
+    {{if .Config.Radius.PilotUsername}}<div><dt>Pilot username</dt><dd>{{.Config.Radius.PilotUsername}}</dd></div>{{end}}
+    <div>
+      <dt>Credential format</dt>
+      <dd>{{if .Config.Radius.Challenge}}Password, then OTP{{else}}<code>primary-password{{.Config.Radius.PasswordDelimiter}}123456</code>{{end}}</dd>
+    </div>
+  </dl>
+</section>
+{{if .RadiusDialog}}
+<dialog class="editor-dialog" data-dialog-close="/admin/radius" aria-labelledby="radius-editor-title" open>
+  <h2 id="radius-editor-title">{{if .RadiusClient.ID}}Edit RADIUS client{{else}}Add RADIUS client{{end}}</h2>
+  {{template "message" .}}
+  <form method="post" action="/admin/radius">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    {{if .RadiusClient.ID}}
+    <input type="hidden" name="id" value="{{.RadiusClient.ID}}">
+    <input type="hidden" name="version" value="{{.RadiusClient.UpdatedAt.UnixMicro}}">
+    {{end}}
+    <label>Name <input name="name" value="{{.RadiusClient.Name}}" maxlength="150" required autofocus></label>
+    <label>Source IP address <input name="ip_address" value="{{.RadiusClient.IPAddress}}" placeholder="192.0.2.10" required></label>
+    <label>Description <textarea name="description" rows="3">{{.RadiusClient.Description}}</textarea></label>
+    <label>Shared secret
+      <input type="password" name="shared_secret" minlength="16" maxlength="4096" autocomplete="new-password" {{if not .RadiusClient.ID}}required{{end}}>
+      {{if .RadiusClient.ID}}<small class="muted">Leave blank to keep the current shared secret.</small>{{end}}
+    </label>
+    <div class="editor-actions">
+      <a class="button secondary" href="/admin/radius">Cancel</a>
+      <button type="submit">{{if .RadiusClient.ID}}Save changes{{else}}Add client{{end}}</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+{{template "foot" .}}
+{{end}}

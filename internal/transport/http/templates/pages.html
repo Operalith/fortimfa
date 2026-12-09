@@ -1,23 +1,126 @@
-{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · FortiMFA</title><link rel="stylesheet" href="/static/style.css"></head><body>{{end}}
-{{define "admin-nav"}}{{template "head" .}}<header><a class="brand" href="/admin/">FortiMFA</a><nav><a href="/admin/">Dashboard</a><a href="/admin/users">Users</a><a href="/admin/authentication">Authentication</a>{{if eq .Actor.Role "super_admin"}}<a href="/admin/directory">LDAP</a>{{end}}<a href="/admin/radius">RADIUS / FortiGate</a><a href="/admin/audit">Audit logs</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form></header><main><div class="page-title"><div><p class="eyebrow">Administration</p><h1>{{.Title}}</h1></div><span class="pill">{{.Actor.Username}} · {{.Actor.Role}}</span></div>{{end}}
-{{define "portal-nav"}}{{template "head" .}}<header><a class="brand" href="/portal/">FortiMFA</a><nav><a href="/portal/">My MFA</a></nav><form method="post" action="/portal/logout"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form></header><main><div class="page-title"><div><p class="eyebrow">Self-service</p><h1>{{.Title}}</h1></div><span class="pill">{{.Actor.Username}}</span></div>{{end}}
-{{define "foot"}}</main><footer>FortiMFA · TOTP-first VPN authentication</footer></body></html>{{end}}
-{{define "message"}}{{if .Error}}<div class="alert error">{{.Error}}</div>{{end}}{{if .Notice}}<div class="alert success">{{.Notice}}</div>{{end}}{{end}}
+{{define "head"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · FortiMFA</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/ui.js" defer></script>
+</head>
+<body>
+{{end}}
 
-{{define "login"}}{{template "head" .}}<main class="auth-shell"><section class="auth-card"><div class="logo">F</div><p class="eyebrow">FortiMFA administration</p><h1>Secure access starts here</h1><p class="muted">Sign in with your administrator account.</p>{{template "message" .}}<form method="post" action="/admin/login"><label>Username<input name="username" autocomplete="username" required autofocus></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form><p class="small"><a href="/portal/login">User enrollment portal</a></p></section></main></body></html>{{end}}
-{{define "portal-login"}}{{template "head" .}}<main class="auth-shell"><section class="auth-card"><div class="logo">F</div><p class="eyebrow">FortiMFA self-service</p><h1>Set up your authenticator</h1><p class="muted">Use your primary VPN username and password.</p>{{template "message" .}}<form method="post" action="/portal/login"><label>Username<input name="username" autocomplete="username" required autofocus></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Continue</button></form><p class="small"><a href="/admin/login">Administrator sign in</a></p></section></main></body></html>{{end}}
+{{define "brand-mark"}}<span class="brand-mark" aria-hidden="true">F</span>{{end}}
+
+{{define "admin-nav"}}
+{{template "head" .}}
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="app-shell admin-shell">
+  <header class="app-nav">
+    <a class="brand" href="/admin/">{{template "brand-mark"}}<span>FortiMFA</span></a>
+    <nav aria-label="Administration">
+      <a href="/admin/" {{if eq .Section ""}}aria-current="page"{{end}}>Dashboard</a>
+      <a href="/admin/users" {{if eq .Section "users"}}aria-current="page"{{end}}>Users</a>
+      <a href="/admin/authentication" {{if eq .Section "authentication"}}aria-current="page"{{end}}>Authentication</a>
+      {{if eq .Actor.Role "super_admin"}}<a href="/admin/directory" {{if eq .Section "directory"}}aria-current="page"{{end}}>LDAP</a>{{end}}
+      <a href="/admin/radius" {{if eq .Section "radius"}}aria-current="page"{{end}}>RADIUS / FortiGate</a>
+      <a href="/admin/audit" {{if eq .Section "audit"}}aria-current="page"{{end}}>Audit logs</a>
+    </nav>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button class="nav-signout">Sign out</button>
+    </form>
+  </header>
+  <main id="main-content" class="app-main">
+    <div class="page-title"><h1>{{.Title}}</h1><span class="pill">{{.Actor.Username}} <span class="pill-role">{{.Actor.Role}}</span></span></div>
+{{end}}
+
+{{define "portal-nav"}}
+{{template "head" .}}
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="app-shell portal-shell">
+  <header class="app-nav">
+    <a class="brand" href="/portal/">{{template "brand-mark"}}<span>FortiMFA</span></a>
+    <nav aria-label="User portal"><a href="/portal/">My MFA</a></nav>
+    <form method="post" action="/portal/logout">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button class="nav-signout">Sign out</button>
+    </form>
+  </header>
+  <main id="main-content" class="app-main">
+    <div class="page-title"><h1>{{.Title}}</h1><span class="pill">{{.Actor.Username}}</span></div>
+{{end}}
+
+{{define "foot"}}</main></div></body></html>{{end}}
+
+{{define "message"}}
+{{if .Error}}<div class="alert error" role="alert">{{.Error}}</div>{{end}}
+{{if .Notice}}<div class="alert success" role="status">{{.Notice}}</div>{{end}}
+{{end}}
+
+{{define "login"}}
+{{template "head" .}}
+<main class="auth-shell">
+  <div class="auth-frame">
+    <div class="auth-brand">
+      <span class="brand">{{template "brand-mark"}}<span>FortiMFA</span></span>
+      <p>Administration</p>
+    </div>
+    <section class="auth-card" aria-labelledby="login-title">
+      <h1 id="login-title">Administrator sign in</h1>
+      {{template "message" .}}
+      <form method="post" action="/admin/login">
+        <label>Username <input name="username" autocomplete="username" required autofocus></label>
+        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="auth-link"><a href="/portal/login">Go to user enrollment</a></p>
+    </section>
+  </div>
+</main>
+</body></html>
+{{end}}
+
+{{define "portal-login"}}
+{{template "head" .}}
+<main class="auth-shell">
+  <div class="auth-frame">
+    <div class="auth-brand">
+      <span class="brand">{{template "brand-mark"}}<span>FortiMFA</span></span>
+      <p>User enrollment</p>
+    </div>
+    <section class="auth-card" aria-labelledby="portal-login-title">
+      <h1 id="portal-login-title">Sign in to set up MFA</h1>
+      <p class="muted">Use your AD short username or your assigned FortiMFA account.</p>
+      {{template "message" .}}
+      <form method="post" action="/portal/login">
+        <label>Username <input name="username" autocomplete="username" required autofocus></label>
+        <div class="field">
+          <label for="portal-password">Password</label>
+          <div class="password-field">
+            <input id="portal-password" type="password" name="password" autocomplete="current-password" required>
+            <button type="button" class="password-toggle" data-password-toggle="portal-password" aria-controls="portal-password" hidden>Show password</button>
+          </div>
+        </div>
+        <button type="submit">Continue</button>
+      </form>
+      <p class="auth-link"><a href="/admin/login">Administrator sign in</a></p>
+    </section>
+  </div>
+</main>
+</body></html>
+{{end}}
 
 {{define "dashboard"}}{{template "admin-nav" .}}<section class="stats"><article><span>Total users</span><strong>{{.Dashboard.TotalUsers}}</strong></article><article><span>MFA enrolled</span><strong>{{.Dashboard.EnrolledUsers}}</strong></article><article><span>Not enrolled</span><strong>{{.Dashboard.Unenrolled}}</strong></article><article><span>Locked</span><strong>{{.Dashboard.LockedUsers}}</strong></article><article><span>Success / 24h</span><strong>{{.Dashboard.AuthSuccess24h}}</strong></article><article><span>Failed / 24h</span><strong>{{.Dashboard.AuthFailure24h}}</strong></article></section><section class="panel"><h2>Operational status</h2><div class="status-row"><div><span class="dot ok"></span><strong>TOTP authentication</strong><p>RFC 6238 · SHA-1 · 6 digits · 30 seconds</p></div><span class="tag ok">Enabled</span></div><div class="status-row"><div><span class="dot ok"></span><strong>RADIUS listener</strong><p>{{.Config.Radius.Address}} · PAP · {{if .Config.Radius.Challenge}}Password, then OTP{{else}}password{{.Config.Radius.PasswordDelimiter}}OTP{{end}}</p></div><span class="tag {{if .Config.Radius.Enabled}}ok{{else}}warn{{end}}">{{if .Config.Radius.Enabled}}Enabled{{else}}Disabled{{end}}</span></div></section>{{template "foot" .}}{{end}}
 
-{{define "users"}}{{template "admin-nav" .}}{{template "message" .}}{{template "ad-registration-results" .}}<div class="two-column"><section class="panel"><div class="panel-head"><h2>VPN users</h2><form class="search" method="get"><input name="q" value="{{.Query}}" aria-label="Search users" placeholder="Search username"><button class="secondary">Search</button></form></div><div class="table-wrap"><table><thead><tr><th>User</th><th>Source</th><th>Status</th><th>MFA</th><th>Actions</th></tr></thead><tbody>{{range .Users}}<tr><td><strong>{{.Username}}</strong><small>{{.DisplayName}}</small></td><td>{{.SourceType}}</td><td><span class="tag {{if eq .Status "active"}}ok{{else}}warn{{end}}">{{.Status}}</span></td><td><span class="tag {{if eq .MFAStatus "active"}}ok{{else}}neutral{{end}}">{{.MFAStatus}}</span></td><td><form class="inline" method="post" action="/admin/users/action"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if eq .Status "disabled"}}<button class="small-button" name="action" value="enable">Enable</button>{{else}}<button class="small-button" name="action" value="disable">Disable</button>{{end}}<button class="small-button" name="action" value="unlock">Unlock</button><button class="small-button danger" name="action" value="reset_mfa">Reset MFA</button></form></td></tr>{{else}}<tr><td colspan="5" class="empty">No users yet.</td></tr>{{end}}</tbody></table></div></section>{{template "user-registration" .}}</div>{{template "foot" .}}{{end}}
-
-{{define "radius"}}{{template "admin-nav" .}}<div class="two-column"><section class="panel"><h2>Allowed RADIUS clients</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>IP address</th><th>Description</th><th>Status</th></tr></thead><tbody>{{range .RadiusClients}}<tr><td><strong>{{.Name}}</strong></td><td><code>{{.IPAddress}}</code></td><td>{{.Description}}</td><td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}active{{else}}disabled{{end}}</span></td></tr>{{else}}<tr><td colspan="4" class="empty">No FortiGate is allowed yet.</td></tr>{{end}}</tbody></table></div><div class="callout"><strong>RADIUS sign-in</strong><p>{{if .Config.Radius.RequireDirectory}}Registered directory users only.{{else}}Registered local and directory users.{{end}}{{if .Config.Radius.PilotUsername}} Pilot username: <b>{{.Config.Radius.PilotUsername}}</b>.{{end}}</p>{{if .Config.Radius.Challenge}}<p>Enter the primary password, then enter the OTP at the Access-Challenge prompt.</p>{{else}}<code>primary-password{{.Config.Radius.PasswordDelimiter}}123456</code><p>The last delimiter separates the OTP.</p>{{end}}</div></section><aside class="panel"><h2>Add FortiGate</h2><form method="post" action="/admin/radius"><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>Name<input name="name" required></label><label>Source IP address<input name="ip_address" placeholder="192.0.2.10" required></label><label>Shared secret<input type="password" name="shared_secret" minlength="16" autocomplete="new-password" required></label><label>Description<input name="description"></label><button>Add client</button></form><p class="small">The shared secret is AES-256-GCM encrypted and is never displayed again.</p></aside></div>{{template "foot" .}}{{end}}
+{{define "users"}}{{template "admin-nav" .}}{{template "message" .}}{{template "ad-registration-results" .}}<div class="two-column"><section class="panel"><div class="panel-head"><form class="search" role="search" method="get"><input name="q" value="{{.Query}}" aria-label="Search users" placeholder="Search username"><button class="secondary">Search</button></form></div><div class="table-wrap"><table><thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col">MFA</th><th scope="col">Actions</th></tr></thead><tbody>{{range .Users}}<tr><td><strong>{{.Username}}</strong><small>{{.DisplayName}}</small></td><td>{{.SourceType}}</td><td><span class="tag {{if eq .Status "active"}}ok{{else}}warn{{end}}">{{.Status}}</span></td><td><span class="tag {{if eq .MFAStatus "active"}}ok{{else}}neutral{{end}}">{{.MFAStatus}}</span></td><td><form class="inline" method="post" action="/admin/users/action"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if eq .Status "disabled"}}<button class="small-button" name="action" value="enable">Enable</button>{{else}}<button class="small-button" name="action" value="disable">Disable</button>{{end}}<button class="small-button" name="action" value="unlock">Unlock</button><button class="small-button danger" name="action" value="reset_mfa">Reset MFA</button></form></td></tr>{{else}}<tr><td colspan="5" class="empty">No users yet.</td></tr>{{end}}</tbody></table></div></section>{{template "user-registration" .}}</div>{{template "foot" .}}{{end}}
 
 {{define "audit"}}{{template "admin-nav" .}}<section class="panel"><h2>Authentication events</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>User</th><th>Source</th><th>Factor</th><th>Result</th><th>Reason</th><th>IP</th></tr></thead><tbody>{{range .AuthEvents}}<tr><td>{{timefmt .CreatedAt}}</td><td>{{.Username}}</td><td>{{.Source}}</td><td>{{.SecondFactor}}</td><td><span class="tag {{if eq .Result "success"}}ok{{else}}warn{{end}}">{{.Result}}</span></td><td>{{.Reason}}</td><td>{{.SourceIP}}</td></tr>{{else}}<tr><td colspan="7" class="empty">No authentication events.</td></tr>{{end}}</tbody></table></div></section><section class="panel"><h2>Administrative audit</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th><th>IP</th></tr></thead><tbody>{{range .AuditEvents}}<tr><td>{{timefmt .CreatedAt}}</td><td>{{.ActorType}}</td><td>{{.Action}}</td><td>{{.TargetType}}</td><td>{{.Result}}</td><td>{{.IPAddress}}</td></tr>{{else}}<tr><td colspan="6" class="empty">No audit events.</td></tr>{{end}}</tbody></table></div></section>{{template "foot" .}}{{end}}
 
 {{define "authentication"}}{{template "admin-nav" .}}<div class="settings-grid"><section class="panel"><h2>TOTP policy</h2><dl><div><dt>Issuer</dt><dd>{{.Config.AuthConfig.TOTPIssuer}}</dd></div><div><dt>Algorithm</dt><dd>SHA-1</dd></div><div><dt>Digits / period</dt><dd>6 / 30 seconds</dd></div><div><dt>Clock skew</dt><dd>±{{.Config.AuthConfig.TOTPSkew}} window</dd></div><div><dt>Failed attempts</dt><dd>{{.Config.AuthConfig.MaxFailedAttempts}}</dd></div><div><dt>Lockout</dt><dd>{{.Config.AuthConfig.LockoutDuration}}</dd></div></dl></section><section class="panel"><h2>Primary authentication</h2><p>Registered AD accounts use LDAP for the primary password and enroll in MFA through the user portal.</p>{{if eq .Actor.Role "super_admin"}}<a href="/admin/directory">Manage LDAP settings</a>{{end}}</section></div>{{template "foot" .}}{{end}}
 
-{{define "portal"}}{{template "portal-nav" .}}{{template "message" .}}<section class="hero-card"><div><p class="eyebrow">Enrollment status</p><h2>{{if eq .MFA.Status "active"}}Authenticator is active{{else}}Protect your VPN account{{end}}</h2><p>{{if eq .MFA.Status "active"}}Your account uses a standard RFC 6238 authenticator.{{else}}Add Google Authenticator, Microsoft Authenticator, Authy, 1Password, or another TOTP app.{{end}}</p></div><span class="big-status {{if eq .MFA.Status "active"}}active{{end}}">{{if eq .MFA.Status "active"}}Active{{else}}Not enrolled{{end}}</span></section>{{if eq .MFA.Status "active"}}<section class="panel narrow"><h2>Regenerate recovery codes</h2><p>Enter a fresh authenticator code. All existing recovery codes will be invalidated.</p><form method="post" action="/portal/recovery/regenerate"><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>6-digit code<input name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button>Generate new codes</button></form></section>{{else}}<section class="panel narrow"><h2>Ready to enroll?</h2><ol><li>Scan a QR code.</li><li>Confirm one 6-digit code.</li><li>Save your one-time recovery codes.</li></ol><form method="post" action="/portal/enroll/start"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button>Enable MFA</button></form></section>{{end}}<section class="panel"><h2>Recent security events</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Source</th><th>Result</th><th>Reason</th></tr></thead><tbody>{{range .AuthEvents}}<tr><td>{{timefmt .CreatedAt}}</td><td>{{.Source}}</td><td>{{.Result}}</td><td>{{.Reason}}</td></tr>{{else}}<tr><td colspan="4" class="empty">No recent events.</td></tr>{{end}}</tbody></table></div></section>{{template "foot" .}}{{end}}
+{{define "portal"}}{{template "portal-nav" .}}{{template "message" .}}<section class="hero-card"><div><p class="eyebrow">Enrollment status</p><h2>{{if eq .MFA.Status "active"}}Authenticator is active{{else}}Set up MFA for your account{{end}}</h2><p>{{if eq .MFA.Status "active"}}Your account uses a standard RFC 6238 authenticator.{{else}}Add Google Authenticator, Microsoft Authenticator, Authy, 1Password, or another TOTP app.{{end}}</p></div><span class="big-status {{if eq .MFA.Status "active"}}active{{end}}">{{if eq .MFA.Status "active"}}Active{{else}}Not enrolled{{end}}</span></section>{{if eq .MFA.Status "active"}}<section class="panel narrow"><h2>Regenerate recovery codes</h2><p>Enter a fresh authenticator code. All existing recovery codes will be invalidated.</p><form method="post" action="/portal/recovery/regenerate"><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>6-digit code<input name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button>Generate new codes</button></form></section>{{else}}<section class="panel narrow"><h2>Ready to enroll?</h2><ol><li>Scan a QR code.</li><li>Confirm one 6-digit code.</li><li>Save your one-time recovery codes.</li></ol><form method="post" action="/portal/enroll/start"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button>Enable MFA</button></form></section>{{end}}<section class="panel"><h2>Recent security events</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Source</th><th>Result</th><th>Reason</th></tr></thead><tbody>{{range .AuthEvents}}<tr><td>{{timefmt .CreatedAt}}</td><td>{{.Source}}</td><td>{{.Result}}</td><td>{{.Reason}}</td></tr>{{else}}<tr><td colspan="4" class="empty">No recent events.</td></tr>{{end}}</tbody></table></div></section>{{template "foot" .}}{{end}}
 
 {{define "enroll"}}{{template "portal-nav" .}}{{template "message" .}}<div class="enroll-grid"><section class="panel qr-panel"><span class="step">1</span><h2>Scan this QR code</h2><img class="qr" src="/portal/enroll/qr" alt="TOTP enrollment QR code" width="320" height="320"><p class="small">Can't scan? Enter this setup key:</p><code class="manual-secret">{{.ManualSecret}}</code><p class="small">Type: time-based · 6 digits · 30 seconds</p></section><section class="panel"><span class="step">2</span><h2>Confirm enrollment</h2><p>Enter the current code from your authenticator. MFA is not activated until this succeeds.</p><form method="post" action="/portal/enroll/confirm"><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>6-digit code<input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label><button>Verify and activate</button></form></section></div>{{template "foot" .}}{{end}}
 

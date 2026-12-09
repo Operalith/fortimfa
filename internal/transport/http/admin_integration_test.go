@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +242,88 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"taken":["`+first+`","`+second+`"]`) &&
 		!strings.Contains(response.Body.String(), `"taken":["`+second+`","`+first+`"]`) {
 		t.Fatalf("AD catalog did not identify usernames already in use, status=%d", response.Code)
+	}
+
+	response = get("/admin/users", "")
+	if response.Code != 200 || strings.Contains(response.Body.String(), "VPN users") {
+		t.Fatalf("registered users page retained the VPN-specific heading, status=%d", response.Code)
+	}
+	response = get("/portal/login", "")
+	body = response.Body.String()
+	if response.Code != 200 || !strings.Contains(body, `type="password" name="password"`) ||
+		!strings.Contains(body, `aria-controls="portal-password"`) || !strings.Contains(body, "Show password") {
+		t.Fatalf("portal password visibility control missing, status=%d", response.Code)
+	}
+
+	response = get("/admin/radius?add=1", "")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "<dialog") ||
+		!strings.Contains(response.Body.String(), "Add RADIUS client") {
+		t.Fatalf("RADIUS add dialog missing, status=%d", response.Code)
+	}
+	const clientIP = "198.51.100.230"
+	const updatedIP = "198.51.100.231"
+	const radiusSecret = "synthetic-radius-secret-for-tests"
+	clientName := fmt.Sprintf("radius-test-%d", suffix)
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM radius_clients WHERE ip_address IN ($1::inet,$2::inet)", clientIP, updatedIP)
+	}()
+	radiusForm := url.Values{
+		"name": {clientName}, "ip_address": {clientIP}, "description": {"Synthetic client"}, "shared_secret": {radiusSecret},
+	}
+	if response = post("/admin/radius", radiusForm); response.Code != 403 {
+		t.Fatalf("RADIUS create without CSRF status=%d", response.Code)
+	}
+	radiusForm.Set("_csrf", csrfMatch[1])
+	if response = post("/admin/radius", radiusForm); response.Code != 303 {
+		t.Fatalf("RADIUS create status=%d", response.Code)
+	}
+	client, err := repository.RadiusClientByIP(ctx, clientIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := repository.RadiusClientByID(ctx, client.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = get("/admin/radius?id="+client.ID, "")
+	body = response.Body.String()
+	if response.Code != 200 || !strings.Contains(body, "Edit RADIUS client") || !strings.Contains(body, "<dialog") ||
+		strings.Contains(body, radiusSecret) || strings.Contains(body, client.SharedSecretCiphertext) {
+		t.Fatalf("RADIUS edit dialog incorrect or exposed credential material, status=%d", response.Code)
+	}
+	radiusForm.Set("id", client.ID)
+	radiusForm.Set("version", strconv.FormatInt(meta.UpdatedAt.UnixMicro(), 10))
+	radiusForm.Set("name", clientName+"-edited")
+	radiusForm.Set("ip_address", updatedIP)
+	radiusForm.Set("description", "Updated client")
+	radiusForm.Set("shared_secret", "")
+	if response = post("/admin/radius", radiusForm); response.Code != 303 {
+		t.Fatalf("RADIUS update status=%d", response.Code)
+	}
+	updated, err := repository.RadiusClientByIP(ctx, updatedIP)
+	if err != nil || updated.ID != client.ID || updated.Name != clientName+"-edited" ||
+		updated.Description != "Updated client" || updated.SharedSecretCiphertext != client.SharedSecretCiphertext {
+		t.Fatalf("RADIUS metadata update did not preserve the client and secret: %v", err)
+	}
+	if response = post("/admin/radius", radiusForm); response.Code != 409 || !strings.Contains(response.Body.String(), "<dialog") {
+		t.Fatalf("stale RADIUS edit accepted, status=%d", response.Code)
+	}
+	meta, err = repository.RadiusClientByID(ctx, client.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rotatedSecret = "synthetic-rotated-radius-secret"
+	radiusForm.Set("version", strconv.FormatInt(meta.UpdatedAt.UnixMicro(), 10))
+	radiusForm.Set("shared_secret", rotatedSecret)
+	if response = post("/admin/radius", radiusForm); response.Code != 303 {
+		t.Fatalf("RADIUS secret rotation status=%d", response.Code)
+	}
+	updated, err = repository.RadiusClientByIP(ctx, updatedIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cipher.Decrypt(updated.SharedSecretCiphertext)
+	if err != nil || string(plain) != rotatedSecret {
+		t.Fatal("rotated shared secret did not persist encrypted")
 	}
 }

@@ -30,7 +30,7 @@
     </div>
   </section>
 {{if .DirectoryDialog}}
-<dialog id="directory-editor" class="directory-dialog" aria-labelledby="directory-editor-title" open>
+<dialog id="directory-editor" class="editor-dialog" data-dialog-close="/admin/directory" aria-labelledby="directory-editor-title" open>
     <h2 id="directory-editor-title">{{if .Directory.ID}}Edit source{{else}}Add AD source{{end}}</h2>
     {{template "message" .}}
     <form method="post" action="/admin/directory">
@@ -55,13 +55,12 @@
         <textarea name="ca_certificate_pem" rows="4" maxlength="65536" spellcheck="false">{{.Directory.CACertificatePEM}}</textarea>
         <small class="muted">Leave blank to use the system trust store.</small>
       </label>
-      <div class="directory-actions">
+      <div class="editor-actions">
         <a class="button secondary" href="/admin/directory">Cancel</a>
         <button>Verify connection and save</button>
       </div>
     </form>
 </dialog>
-<script src="/static/directory.js" defer></script>
 {{end}}
 {{template "foot" .}}
 {{end}}

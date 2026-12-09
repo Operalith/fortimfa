@@ -107,8 +107,31 @@ func (s *Store) RadiusClientByIP(ctx context.Context, ip string) (RadiusClient, 
 	return client, err
 }
 
+func (s *Store) RadiusClientByID(ctx context.Context, id string) (RadiusClient, error) {
+	var client RadiusClient
+	err := s.db.QueryRow(ctx, `SELECT id,name,host(ip_address),COALESCE(description,''),is_active,updated_at
+		FROM radius_clients WHERE id=$1`, id).Scan(
+		&client.ID, &client.Name, &client.IPAddress, &client.Description, &client.IsActive, &client.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return client, ErrNotFound
+	}
+	return client, err
+}
+
+var ErrRadiusClientChanged = errors.New("RADIUS client changed, reload and retry")
+
+func (s *Store) UpdateRadiusClient(ctx context.Context, client RadiusClient, encryptedSecret string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE radius_clients SET name=$3,ip_address=$4::inet,description=NULLIF($5,''),
+		shared_secret_ciphertext=COALESCE(NULLIF($6,''),shared_secret_ciphertext)
+		WHERE id=$1 AND updated_at=$2`, client.ID, client.UpdatedAt, client.Name, client.IPAddress, client.Description, encryptedSecret)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrRadiusClientChanged
+	}
+	return err
+}
+
 func (s *Store) ListRadiusClients(ctx context.Context) ([]RadiusClient, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,host(ip_address),COALESCE(description,''),COALESCE(shared_secret_ciphertext,''),is_active
+	rows, err := s.db.Query(ctx, `SELECT id,name,host(ip_address),COALESCE(description,''),is_active
 		FROM radius_clients ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -117,7 +140,7 @@ func (s *Store) ListRadiusClients(ctx context.Context) ([]RadiusClient, error) {
 	var clients []RadiusClient
 	for rows.Next() {
 		var client RadiusClient
-		if err := rows.Scan(&client.ID, &client.Name, &client.IPAddress, &client.Description, &client.SharedSecretCiphertext, &client.IsActive); err != nil {
+		if err := rows.Scan(&client.ID, &client.Name, &client.IPAddress, &client.Description, &client.IsActive); err != nil {
 			return nil, err
 		}
 		clients = append(clients, client)

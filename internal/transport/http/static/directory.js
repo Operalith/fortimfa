@@ -1,15 +1,5 @@
 "use strict";
 
-const editor = document.querySelector("#directory-editor");
-if (editor) {
-  editor.removeAttribute("open");
-  editor.showModal();
-  editor.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    window.location.replace("/admin/directory");
-  });
-}
-
 if (document.querySelector("#ad-user-picker")) {
   const search = document.querySelector("#ad-search");
   const source = document.querySelector("#ad-source");
