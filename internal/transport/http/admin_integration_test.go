@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	nethttp "net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
 	httptransport "github.com/Operalith/fortimfa/internal/transport/http"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -32,7 +34,26 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		t.Skip("integration services not configured")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	basePool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer basePool.Close()
+	if err := database.Migrate(ctx, basePool); err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().UnixNano()
+	schema := pgx.Identifier{fmt.Sprintf("http_test_%d", suffix)}.Sanitize()
+	if _, err := basePool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = basePool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	poolConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +64,6 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	redisClient := redis.NewClient(&redis.Options{Addr: redisAddr, Password: os.Getenv("TEST_REDIS_PASSWORD")})
 	defer redisClient.Close()
 	repository := store.New(pool)
-	suffix := time.Now().UnixNano()
 	adminName := fmt.Sprintf("admin-test-%d", suffix)
 	adminPassword := "administrator integration password"
 	adminHash, _ := security.HashPassword(adminPassword)
@@ -326,4 +346,149 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	if err != nil || string(plain) != rotatedSecret {
 		t.Fatal("rotated shared secret did not persist encrypted")
 	}
+
+	loginAs := func(username, password string) (*nethttp.Cookie, int) {
+		t.Helper()
+		response := post("/admin/login", url.Values{"username": {username}, "password": {password}})
+		for _, cookie := range response.Result().Cookies() {
+			if cookie.Name == "fortimfa_admin" {
+				return cookie, response.Code
+			}
+		}
+		return nil, response.Code
+	}
+	asAdmin := func(cookie *nethttp.Cookie, method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(method, "http://example.test"+path, strings.NewReader(form.Encode()))
+		request.AddCookie(cookie)
+		if method == "POST" {
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		return response
+	}
+
+	t.Run("roles", func(t *testing.T) {
+		if response := get("/admin/accounts?add=1", ""); response.Code != 200 || !strings.Contains(response.Body.String(), "Initial password") {
+			t.Fatalf("admin account form status=%d", response.Code)
+		}
+		for _, role := range []string{"viewer", "helpdesk", "auditor"} {
+			username := fmt.Sprintf("%s-%d", role, suffix)
+			const initialPassword = "synthetic initial admin password"
+			form := url.Values{"_csrf": {csrfMatch[1]}, "username": {username}, "role": {role}, "password": {initialPassword}}
+			if response := post("/admin/accounts", form); response.Code != 303 {
+				t.Fatalf("creating %s status=%d", role, response.Code)
+			}
+			newCookie, status := loginAs(username, initialPassword)
+			if status != 303 || newCookie == nil {
+				t.Fatalf("new %s sign-in status=%d", role, status)
+			}
+			usersStatus, auditStatus := 200, 403
+			if role == "auditor" {
+				usersStatus, auditStatus = 403, 200
+			}
+			for path, want := range map[string]int{
+				"/admin/users": usersStatus, "/admin/audit": auditStatus, "/admin/account": 200,
+				"/admin/accounts": 403, "/admin/authentication": 403, "/admin/radius": 403,
+			} {
+				if response := asAdmin(newCookie, "GET", path, nil); response.Code != want {
+					t.Fatalf("%s GET %s status=%d, want %d", role, path, response.Code, want)
+				}
+			}
+			if role == "helpdesk" {
+				action := url.Values{"_csrf": {security.CSRFToken([]byte("abcdefghijklmnopqrstuvwxyz123456"), newCookie.Value)}, "id": {user.ID}, "action": {"unlock"}}
+				if response := asAdmin(newCookie, "POST", "/admin/users/action", action); response.Code != 303 {
+					t.Fatalf("helpdesk unlock status=%d", response.Code)
+				}
+				action.Set("action", "disable")
+				if response := asAdmin(newCookie, "POST", "/admin/users/action", action); response.Code != 403 {
+					t.Fatalf("helpdesk disable status=%d", response.Code)
+				}
+			}
+		}
+	})
+
+	t.Run("authentication policy", func(t *testing.T) {
+		if response := get("/admin/authentication", ""); response.Code != 200 || !strings.Contains(response.Body.String(), "Save authentication policy") {
+			t.Fatalf("authentication policy form status=%d", response.Code)
+		}
+		form := url.Values{
+			"_csrf": {csrfMatch[1]}, "version": {"0"}, "issuer": {"Policy Test"}, "skew": {"0"},
+			"max_failed_attempts": {"1"}, "lockout_duration": {"45s"}, "rate_limit": {"7"},
+		}
+		if response := post("/admin/authentication", form); response.Code != 303 {
+			t.Fatalf("authentication policy save status=%d", response.Code)
+		}
+		if response := post("/admin/authentication", form); response.Code != 409 {
+			t.Fatalf("stale policy update status=%d", response.Code)
+		}
+		policy, err := repository.AuthenticationPolicy(ctx, authCfg)
+		if err != nil || policy.Version != 1 || policy.TOTPSkew != 0 || policy.TOTPIssuer != "Policy Test" ||
+			policy.LockoutDuration != 45*time.Second || policy.RateLimitPerMinute != 7 {
+			t.Fatalf("stored policy did not match submitted values: %v", err)
+		}
+		result := authService.AuthenticatePrimary(ctx, user.Username, "synthetic wrong password", auth.Metadata{
+			Source: "portal", SourceIP: "192.0.2.90",
+		})
+		updatedUser, err := repository.UserByID(ctx, user.ID)
+		if result.OK || err != nil || updatedUser.Status != "locked" || updatedUser.LockedUntil == nil ||
+			time.Until(*updatedUser.LockedUntil) > 45*time.Second || time.Until(*updatedUser.LockedUntil) < 40*time.Second {
+			t.Fatalf("saved policy did not lock after one failure: %v", err)
+		}
+	})
+
+	t.Run("audit pagination", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `INSERT INTO audit_logs(actor_type,action,result,created_at)
+			SELECT 'system','paging-audit-' || lpad(i::text,2,'0'),'success',NOW()+(61-i)*interval '1 second'
+			FROM generate_series(1,60) i`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO authentication_events(username,source,result,reason,created_at)
+			SELECT 'paging-user-' || lpad(i::text,2,'0'),'portal','success','test',NOW()+(61-i)*interval '1 second'
+			FROM generate_series(1,60) i`); err != nil {
+			t.Fatal(err)
+		}
+		response := get("/admin/audit", "")
+		body := response.Body.String()
+		if response.Code != 200 || !strings.Contains(body, "audit_page=1&amp;auth_page=2#authentication-events") ||
+			!strings.Contains(body, "audit_page=2&amp;auth_page=1#administrative-events") || strings.Contains(body, "paging-user-51") {
+			t.Fatalf("separate audit navigation missing, status=%d", response.Code)
+		}
+		response = get("/admin/audit?audit_page=2&auth_page=2", "")
+		body = response.Body.String()
+		if response.Code != 200 || !strings.Contains(body, "paging-audit-60") || !strings.Contains(body, "paging-user-60") ||
+			strings.Contains(body, "paging-user-01") {
+			t.Fatalf("audit page 2 does not contain older records, status=%d", response.Code)
+		}
+	})
+
+	t.Run("change own password", func(t *testing.T) {
+		otherSession, status := loginAs(adminName, adminPassword)
+		if status != 303 || otherSession == nil {
+			t.Fatalf("second admin sign-in status=%d", status)
+		}
+		const newPassword = "synthetic updated admin password"
+		form := url.Values{
+			"_csrf": {csrfMatch[1]}, "current_password": {"wrong password"}, "password": {newPassword}, "confirm_password": {newPassword},
+		}
+		if response := post("/admin/account", form); response.Code != 403 {
+			t.Fatalf("wrong current password status=%d", response.Code)
+		}
+		form.Set("current_password", adminPassword)
+		if response := post("/admin/account", form); response.Code != 303 || response.Header().Get("Location") != "/admin/login?password_changed=1" {
+			t.Fatalf("password change status=%d", response.Code)
+		}
+		for _, old := range []*nethttp.Cookie{cookie, otherSession} {
+			if response := asAdmin(old, "GET", "/admin/account", nil); response.Code != 303 || response.Header().Get("Location") != "/admin/login" {
+				t.Fatalf("old session remained usable, status=%d", response.Code)
+			}
+		}
+		if old, status := loginAs(adminName, adminPassword); old != nil || status != 401 {
+			t.Fatalf("old password sign-in status=%d", status)
+		}
+		if current, status := loginAs(adminName, newPassword); current == nil || status != 303 {
+			t.Fatalf("new password sign-in status=%d", status)
+		}
+	})
 }

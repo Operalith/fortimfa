@@ -47,7 +47,7 @@ func (s *Server) portalHome(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if err == nil {
 		data.MFA = mfa
 	}
-	events, _ := s.cfg.Store.ListAuthEvents(r.Context(), a.ID, 20)
+	events, _ := s.cfg.Store.ListAuthEvents(r.Context(), a.ID, 20, 0)
 	data.AuthEvents = events
 	s.render(w, 200, "portal", data)
 }
@@ -57,12 +57,17 @@ func (s *Server) portalEnrollStart(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 	a := actorFrom(r)
-	enrollment, err := s.cfg.TOTP.Begin(a.Username)
+	policy, err := s.cfg.Store.AuthenticationPolicy(r.Context(), s.cfg.AuthConfig)
+	if err != nil {
+		nethttp.Error(w, "Authentication policy unavailable.", nethttp.StatusServiceUnavailable)
+		return
+	}
+	enrollment, err := s.cfg.TOTP.WithPolicy(policy.TOTPIssuer, policy.TOTPSkew).Begin(a.Username)
 	if err != nil {
 		nethttp.Error(w, "unable to begin enrollment", 500)
 		return
 	}
-	if err := s.cfg.Store.BeginEnrollment(r.Context(), a.ID, enrollment.SecretCiphertext, s.cfg.AuthConfig.TOTPIssuer); err != nil {
+	if err := s.cfg.Store.BeginEnrollment(r.Context(), a.ID, enrollment.SecretCiphertext, policy.TOTPIssuer); err != nil {
 		nethttp.Error(w, "unable to save enrollment", 500)
 		return
 	}
@@ -80,7 +85,7 @@ func (s *Server) portalEnroll(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Redirect(w, r, "/portal/", 303)
 		return
 	}
-	uri, err := s.cfg.TOTP.URI(a.Username, mfa.PendingSecretCiphertext)
+	uri, err := s.cfg.TOTP.WithPolicy(mfa.Issuer, 0).URI(a.Username, mfa.PendingSecretCiphertext)
 	if err != nil {
 		nethttp.Error(w, "unable to load enrollment", 500)
 		return
@@ -101,7 +106,7 @@ func (s *Server) portalQR(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.NotFound(w, r)
 		return
 	}
-	uri, err := s.cfg.TOTP.URI(a.Username, mfa.PendingSecretCiphertext)
+	uri, err := s.cfg.TOTP.WithPolicy(mfa.Issuer, 0).URI(a.Username, mfa.PendingSecretCiphertext)
 	if err != nil {
 		nethttp.Error(w, "QR unavailable", 500)
 		return
@@ -126,11 +131,17 @@ func (s *Server) portalConfirm(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "no pending enrollment", 400)
 		return
 	}
-	confirmedStep, ok := s.cfg.TOTP.Verify(mfa.PendingSecretCiphertext, r.FormValue("otp"), time.Now())
+	policy, err := s.cfg.Store.AuthenticationPolicy(r.Context(), s.cfg.AuthConfig)
+	if err != nil {
+		nethttp.Error(w, "Authentication policy unavailable.", nethttp.StatusServiceUnavailable)
+		return
+	}
+	totp := s.cfg.TOTP.WithPolicy(mfa.Issuer, policy.TOTPSkew)
+	confirmedStep, ok := totp.Verify(mfa.PendingSecretCiphertext, r.FormValue("otp"), time.Now())
 	if !ok {
 		data := s.basePage(r, "Enroll authenticator")
 		data.Error = "The code is invalid or expired."
-		uri, _ := s.cfg.TOTP.URI(a.Username, mfa.PendingSecretCiphertext)
+		uri, _ := totp.URI(a.Username, mfa.PendingSecretCiphertext)
 		parsed, _ := url.Parse(uri)
 		data.ManualSecret = parsed.Query().Get("secret")
 		s.render(w, 400, "enroll", data)
@@ -161,7 +172,12 @@ func (s *Server) portalRegenerate(w nethttp.ResponseWriter, r *nethttp.Request) 
 		nethttp.Error(w, "MFA is not active", 400)
 		return
 	}
-	step, ok := s.cfg.TOTP.Verify(mfa.SecretCiphertext, r.FormValue("otp"), time.Now())
+	policy, err := s.cfg.Store.AuthenticationPolicy(r.Context(), s.cfg.AuthConfig)
+	if err != nil {
+		nethttp.Error(w, "Authentication policy unavailable.", nethttp.StatusServiceUnavailable)
+		return
+	}
+	step, ok := s.cfg.TOTP.WithPolicy(mfa.Issuer, policy.TOTPSkew).Verify(mfa.SecretCiphertext, r.FormValue("otp"), time.Now())
 	if !ok {
 		nethttp.Error(w, "invalid authenticator code", 403)
 		return

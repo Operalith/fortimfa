@@ -1,0 +1,145 @@
+{{define "admin-account"}}
+{{template "admin-nav" .}}
+<section class="panel narrow">
+  <h2>Change password</h2>
+  {{template "message" .}}
+  <form method="post" action="/admin/account">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Current password <input type="password" name="current_password" autocomplete="current-password" maxlength="1024" required></label>
+    <label>New password <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+    <label>Confirm new password <input type="password" name="confirm_password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+    <p class="small">Changing your password signs you out of all admin sessions.</p>
+    <button>Change password</button>
+  </form>
+</section>
+{{template "foot" .}}
+{{end}}
+
+{{define "admin-accounts"}}
+{{template "admin-nav" .}}
+{{if not .AddAdmin}}{{template "message" .}}{{end}}
+<section class="panel">
+  <div class="panel-head"><h2>Panel administrators</h2><a class="button" href="/admin/accounts?add=1">Add admin</a></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Username</th><th scope="col">Full name</th><th scope="col">Role</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {{range .AdminAccounts}}
+        <tr><td><strong>{{.Username}}</strong></td><td>{{.FullName}}</td><td>{{.Role}}</td><td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}Active{{else}}Disabled{{end}}</span></td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{if .AddAdmin}}
+<dialog class="editor-dialog" data-dialog-close="/admin/accounts" aria-labelledby="add-admin-title" open>
+  <h2 id="add-admin-title">Add admin</h2>
+  {{template "message" .}}
+  <form method="post" action="/admin/accounts">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Username <input name="username" value="{{.NewAdmin.Username}}" maxlength="150" required autofocus></label>
+    <label>Full name <input name="full_name" value="{{.NewAdmin.FullName}}" maxlength="150"></label>
+    <label>Role
+      <select name="role" required>
+        <option value="viewer" {{if eq .NewAdmin.Role "viewer"}}selected{{end}}>Viewer — dashboard and user list</option>
+        <option value="helpdesk" {{if eq .NewAdmin.Role "helpdesk"}}selected{{end}}>Helpdesk — unlock users and reset MFA</option>
+        <option value="auditor" {{if eq .NewAdmin.Role "auditor"}}selected{{end}}>Auditor — dashboard and audit logs</option>
+        <option value="super_admin" {{if eq .NewAdmin.Role "super_admin"}}selected{{end}}>Super admin — full administration</option>
+      </select>
+    </label>
+    <label>Initial password <input type="password" name="password" minlength="12" maxlength="1024" autocomplete="new-password" required></label>
+    <div class="editor-actions"><a class="button secondary" href="/admin/accounts">Cancel</a><button>Create admin</button></div>
+  </form>
+</dialog>
+{{end}}
+{{template "foot" .}}
+{{end}}
+
+{{define "authentication"}}
+{{template "admin-nav" .}}
+{{template "message" .}}
+<div class="two-column">
+  <section class="panel">
+    <h2>Sign-in and MFA settings</h2>
+    <form method="post" action="/admin/authentication">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <input type="hidden" name="version" value="{{.Policy.Version}}">
+      <label>Authenticator label
+        <input name="issuer" value="{{.Policy.TOTPIssuer}}" maxlength="100" required>
+        <small class="muted">Shown in the authenticator for new enrollments.</small>
+      </label>
+      <label>Authenticator clock skew
+        <input type="number" name="skew" value="{{.Policy.TOTPSkew}}" min="0" max="2" required>
+        <small class="muted">Number of adjacent 30-second windows to accept on either side.</small>
+      </label>
+      <label>Failed attempts before lockout
+        <input type="number" name="max_failed_attempts" value="{{.Policy.MaxFailedAttempts}}" min="1" max="20" required>
+      </label>
+      <label>Lockout duration
+        <input name="lockout_duration" value="{{.Policy.LockoutDuration}}" placeholder="5m" maxlength="32" required>
+        <small class="muted">Enter a duration between 1 second and 24 hours, such as 5m.</small>
+      </label>
+      <label>Rate limit per minute
+        <input type="number" name="rate_limit" value="{{.Policy.RateLimitPerMinute}}" min="1" max="1000" required>
+        <small class="muted">Applies per username, source IP and sign-in channel.</small>
+      </label>
+      <div class="editor-actions"><button>Save authentication policy</button></div>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Authentication connections</h2>
+    <p class="muted">These settings apply to user sign-in through the portal and RADIUS. Manage directory connections and RADIUS clients separately.</p>
+    <p><a href="/admin/directory">LDAP sources</a></p>
+    <p><a href="/admin/radius">RADIUS / FortiGate</a></p>
+  </section>
+</div>
+{{template "foot" .}}
+{{end}}
+
+{{define "audit-pagination"}}
+<div class="audit-pagination">
+  {{if .Previous}}<a class="button secondary small-button" href="{{.Previous}}">Previous</a>{{end}}
+  <span>Page {{.Number}}</span>
+  {{if .Next}}<a class="button secondary small-button" href="{{.Next}}">Next</a>{{end}}
+</div>
+{{end}}
+
+{{define "audit"}}
+{{template "admin-nav" .}}
+<section class="panel" id="authentication-events">
+  <h2>Authentication events</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Time</th><th scope="col">User</th><th scope="col">Source</th><th scope="col">Factor</th><th scope="col">Result</th><th scope="col">Reason</th><th scope="col">IP</th></tr></thead>
+      <tbody>
+        {{range .AuthEvents}}
+        <tr>
+          <td>{{timefmt .CreatedAt}}</td><td>{{.Username}}</td><td>{{.Source}}</td><td>{{.SecondFactor}}</td>
+          <td><span class="tag {{if eq .Result "success"}}ok{{else}}warn{{end}}">{{.Result}}</span></td>
+          <td>{{.Reason}}</td><td>{{.SourceIP}}</td>
+        </tr>
+        {{else}}<tr><td colspan="7" class="empty">No authentication events on this page.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "audit-pagination" .AuthNavigation}}
+</section>
+<section class="panel" id="administrative-events">
+  <h2>Administrative audit</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Result</th><th scope="col">IP</th></tr></thead>
+      <tbody>
+        {{range .AuditEvents}}
+        <tr>
+          <td>{{timefmt .CreatedAt}}</td><td>{{.ActorType}}</td><td>{{.Action}}</td><td>{{.TargetType}}</td>
+          <td>{{.Result}}</td><td>{{.IPAddress}}</td>
+        </tr>
+        {{else}}<tr><td colspan="6" class="empty">No audit entries on this page.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "audit-pagination" .AuditNavigation}}
+</section>
+{{template "foot" .}}
+{{end}}

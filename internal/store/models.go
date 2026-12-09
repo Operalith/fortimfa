@@ -53,6 +53,7 @@ type MFACredential struct {
 	Status                  string
 	SecretCiphertext        string
 	PendingSecretCiphertext string
+	Issuer                  string
 	LastUsedStep            *int64
 }
 

@@ -279,3 +279,9 @@ ol { color: var(--muted); }
   .auth-shell { padding: 14px; }
   #ad-submit { margin-inline-start: 0; }
 }
+
+.audit-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 34px; margin-top: 12px; color: var(--muted); font-size: .83rem; }
+#authentication-events, #administrative-events { scroll-margin-block-start: 18px; }
+@media (max-width: 760px) {
+  #authentication-events, #administrative-events { scroll-margin-block-start: 110px; }
+}

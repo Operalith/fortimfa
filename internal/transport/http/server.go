@@ -192,12 +192,16 @@ func actorFrom(r *nethttp.Request) actor {
 	return value
 }
 
-func (s *Server) newSession(w nethttp.ResponseWriter, r *nethttp.Request, actorType, actorID, cookieName string) error {
+func (s *Server) newSession(w nethttp.ResponseWriter, r *nethttp.Request, actorType, actorID, cookieName, verifiedAdminHash string) error {
 	token, err := security.RandomToken(32)
 	if err != nil {
 		return err
 	}
-	_, err = s.cfg.Store.CreateSession(r.Context(), security.TokenHash(token), actorType, actorID, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
+	if actorType == "admin" {
+		err = s.cfg.Store.CreateAdminSession(r.Context(), security.TokenHash(token), actorID, verifiedAdminHash, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
+	} else {
+		_, err = s.cfg.Store.CreateSession(r.Context(), security.TokenHash(token), actorType, actorID, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
+	}
 	if err != nil {
 		return err
 	}
@@ -235,6 +239,12 @@ type pageData struct {
 	CSRF             string
 	Error            string
 	Notice           string
+	AdminAccounts    []store.Admin
+	NewAdmin         store.Admin
+	AddAdmin         bool
+	Policy           store.AuthenticationPolicy
+	AuthNavigation   auditNavigation
+	AuditNavigation  auditNavigation
 	Dashboard        store.Dashboard
 	Users            []store.User
 	Query            string
@@ -310,7 +320,11 @@ func jsonResponse(w nethttp.ResponseWriter, status int, body string) {
 
 func (s *Server) adminLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method == nethttp.MethodGet {
-		s.render(w, nethttp.StatusOK, "login", pageData{Title: "Admin login"})
+		data := pageData{Title: "Admin login"}
+		if r.URL.Query().Get("password_changed") == "1" {
+			data.Notice = "Password changed. Sign in with the new password."
+		}
+		s.render(w, nethttp.StatusOK, "login", data)
 		return
 	}
 	if r.Method != nethttp.MethodPost {
@@ -340,7 +354,7 @@ func (s *Server) adminLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.render(w, nethttp.StatusUnauthorized, "login", pageData{Title: "Admin login", Error: "Invalid username or password."})
 		return
 	}
-	if err := s.newSession(w, r, "admin", admin.ID, "fortimfa_admin"); err != nil {
+	if err := s.newSession(w, r, "admin", admin.ID, "fortimfa_admin", passwordHash); err != nil {
 		nethttp.Error(w, "unable to create session", nethttp.StatusInternalServerError)
 		return
 	}
@@ -381,7 +395,7 @@ func (s *Server) portalLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.render(w, nethttp.StatusUnauthorized, "portal-login", pageData{Title: "User sign in", Error: "Invalid username or password."})
 		return
 	}
-	if err := s.newSession(w, r, "user", result.User.ID, "fortimfa_user"); err != nil {
+	if err := s.newSession(w, r, "user", result.User.ID, "fortimfa_user", ""); err != nil {
 		nethttp.Error(w, "unable to create session", nethttp.StatusInternalServerError)
 		return
 	}

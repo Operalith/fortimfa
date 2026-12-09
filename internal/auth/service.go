@@ -20,6 +20,7 @@ type Metadata struct {
 	SourceIP         string
 	RadiusClientID   string
 	RequireDirectory bool
+	policy           config.AuthConfig
 }
 
 type Result struct {
@@ -52,6 +53,9 @@ func (s *Service) Authenticate(ctx context.Context, username, primaryPassword, s
 	if username == "" || primaryPassword == "" || secondFactor == "" {
 		return s.failure(ctx, store.User{}, username, "missing_credentials", "", meta, started)
 	}
+	if !s.loadPolicy(ctx, &meta) {
+		return s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
+	}
 	result := s.verifyRADIUSPrimary(ctx, username, primaryPassword, meta, started)
 	if !result.OK {
 		return result
@@ -63,7 +67,7 @@ func (s *Service) verifyRADIUSPrimary(ctx context.Context, username, password st
 	if username == "" || password == "" {
 		return s.failure(ctx, store.User{}, username, "missing_credentials", "", meta, started)
 	}
-	if !s.withinRateLimit(ctx, username, meta.SourceIP, meta.Source) {
+	if !s.withinRateLimit(ctx, username, meta) {
 		return s.failure(ctx, store.User{}, username, "rate_limited", "", meta, started)
 	}
 	user, err := s.store.UserByUsername(ctx, username)
@@ -98,7 +102,8 @@ func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User,
 		return s.failure(ctx, user, username, "mfa_not_enrolled", primaryMethod, meta, started)
 	}
 	method := "totp"
-	step, valid := s.totp.Verify(mfa.SecretCiphertext, secondFactor, time.Now())
+	totp := s.totp.WithPolicy(meta.policy.TOTPIssuer, meta.policy.TOTPSkew)
+	step, valid := totp.Verify(mfa.SecretCiphertext, secondFactor, time.Now())
 	if valid {
 		consumed, err := s.store.ConsumeTOTPStep(ctx, user.ID, step)
 		if err != nil || !consumed {
@@ -126,7 +131,10 @@ func (s *Service) AuthenticatePrimary(ctx context.Context, username, password st
 	started := time.Now()
 	s.metrics.AuthAttempts.Add(1)
 	username = strings.TrimSpace(strings.ToLower(username))
-	if username == "" || password == "" || !s.withinRateLimit(ctx, username, meta.SourceIP, meta.Source) {
+	if !s.loadPolicy(ctx, &meta) {
+		return s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
+	}
+	if username == "" || password == "" || !s.withinRateLimit(ctx, username, meta) {
 		return s.failure(ctx, store.User{}, username, "invalid_credentials", "", meta, started)
 	}
 	user, err := s.store.UserByUsername(ctx, username)
@@ -157,7 +165,7 @@ func (s *Service) verifyPrimary(ctx context.Context, user store.User, password s
 func (s *Service) failure(ctx context.Context, user store.User, username, reason, primary string, meta Metadata, started time.Time) Result {
 	locked := false
 	if user.ID != "" && reason != "account_locked" && reason != "account_unavailable" && reason != "rate_limited" {
-		locked, _ = s.store.RecordAuthFailure(ctx, user.ID, s.cfg.MaxFailedAttempts, s.cfg.LockoutDuration)
+		locked, _ = s.store.RecordAuthFailure(ctx, user.ID, meta.policy.MaxFailedAttempts, meta.policy.LockoutDuration)
 	}
 	if locked {
 		reason = "account_locked"
@@ -170,8 +178,17 @@ func (s *Service) failure(ctx context.Context, user store.User, username, reason
 	return Result{OK: false, Reason: reason, User: user}
 }
 
-func (s *Service) withinRateLimit(ctx context.Context, username, ip, source string) bool {
-	keyHash := sha256.Sum256([]byte(username + "\x00" + ip + "\x00" + source))
+func (s *Service) loadPolicy(ctx context.Context, meta *Metadata) bool {
+	policy, err := s.store.AuthenticationPolicy(ctx, s.cfg)
+	if err != nil {
+		return false
+	}
+	meta.policy = policy.AuthConfig
+	return true
+}
+
+func (s *Service) withinRateLimit(ctx context.Context, username string, meta Metadata) bool {
+	keyHash := sha256.Sum256([]byte(username + "\x00" + meta.SourceIP + "\x00" + meta.Source))
 	key := "fortimfa:rate:" + hex.EncodeToString(keyHash[:])
 	pipe := s.redis.TxPipeline()
 	count := pipe.Incr(ctx, key)
@@ -179,5 +196,5 @@ func (s *Service) withinRateLimit(ctx context.Context, username, ip, source stri
 	if _, err := pipe.Exec(ctx); err != nil {
 		return false
 	}
-	return count.Val() <= int64(s.cfg.RateLimitPerMinute)
+	return count.Val() <= int64(meta.policy.RateLimitPerMinute)
 }

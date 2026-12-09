@@ -2,6 +2,8 @@ package http
 
 import (
 	nethttp "net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/Operalith/fortimfa/internal/security"
@@ -12,9 +14,17 @@ func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "invalid CSRF token", nethttp.StatusForbidden)
 		return
 	}
+	if !allowedAdminRoute(r, actorFrom(r).Role) {
+		nethttp.Error(w, "permission denied", nethttp.StatusForbidden)
+		return
+	}
 	switch r.URL.Path {
 	case "/admin/":
 		s.adminDashboard(w, r)
+	case "/admin/account":
+		s.adminAccount(w, r)
+	case "/admin/accounts":
+		s.adminAccounts(w, r)
 	case "/admin/users":
 		s.adminUsers(w, r)
 	case "/admin/users/ad":
@@ -134,31 +144,64 @@ func (s *Server) adminUserAction(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	nethttp.Redirect(w, r, "/admin/users", 303)
 }
+
+const auditPageSize = 50
+
+type auditNavigation struct {
+	Number   int64
+	Previous string
+	Next     string
+}
+
+func auditPageNumber(raw string) int64 {
+	number, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || number < 1 {
+		return 1
+	}
+	return number
+}
+
+func auditPageLinks(key, anchor string, authPage, auditPage int64, extra bool) auditNavigation {
+	values := url.Values{
+		"auth_page": {strconv.FormatInt(authPage, 10)}, "audit_page": {strconv.FormatInt(auditPage, 10)},
+	}
+	number := auditPageNumber(values.Get(key))
+	result := auditNavigation{Number: number}
+	link := func(page int64) string {
+		values.Set(key, strconv.FormatInt(page, 10))
+		return "/admin/audit?" + values.Encode() + "#" + anchor
+	}
+	if number > 1 {
+		result.Previous = link(number - 1)
+	}
+	if extra {
+		result.Next = link(number + 1)
+	}
+	return result
+}
+
 func (s *Server) adminAudit(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodGet {
-		w.WriteHeader(405)
+		w.WriteHeader(nethttp.StatusMethodNotAllowed)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	data := s.basePage(r, "Audit logs")
-	audit, err := s.cfg.Store.ListAudit(r.Context(), 200)
+	authPage := auditPageNumber(r.URL.Query().Get("auth_page"))
+	auditPage := auditPageNumber(r.URL.Query().Get("audit_page"))
+	audit, err := s.cfg.Store.ListAudit(r.Context(), auditPageSize+1, (auditPage-1)*auditPageSize)
 	if err != nil {
-		nethttp.Error(w, "audit unavailable", 500)
+		nethttp.Error(w, "audit unavailable", nethttp.StatusInternalServerError)
 		return
 	}
-	authEvents, err := s.cfg.Store.ListAuthEvents(r.Context(), "", 200)
+	authEvents, err := s.cfg.Store.ListAuthEvents(r.Context(), "", auditPageSize+1, (authPage-1)*auditPageSize)
 	if err != nil {
-		nethttp.Error(w, "events unavailable", 500)
+		nethttp.Error(w, "events unavailable", nethttp.StatusInternalServerError)
 		return
 	}
-	data.AuditEvents = audit
-	data.AuthEvents = authEvents
-	s.render(w, 200, "audit", data)
-}
-func (s *Server) adminAuthentication(w nethttp.ResponseWriter, r *nethttp.Request) {
-	if r.Method != nethttp.MethodGet {
-		w.WriteHeader(405)
-		return
-	}
-	data := s.basePage(r, "Authentication")
-	s.render(w, 200, "authentication", data)
+	data.AuthNavigation = auditPageLinks("auth_page", "authentication-events", authPage, auditPage, len(authEvents) > auditPageSize)
+	data.AuditNavigation = auditPageLinks("audit_page", "administrative-events", authPage, auditPage, len(audit) > auditPageSize)
+	data.AuthEvents = authEvents[:min(len(authEvents), auditPageSize)]
+	data.AuditEvents = audit[:min(len(audit), auditPageSize)]
+	s.render(w, nethttp.StatusOK, "audit", data)
 }

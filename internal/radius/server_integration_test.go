@@ -232,7 +232,7 @@ func testEAPPAP(t *testing.T, repository *store.Store, userID, address, username
 				}
 				t.Fatalf("eapol_test did not produce expected %s", tc.want)
 			}
-			events, err := repository.ListAuthEvents(ctx, userID, 1)
+			events, err := repository.ListAuthEvents(ctx, userID, 1, 0)
 			if err != nil || (tc.reason == "" && len(events) != 0) || (tc.reason != "" && (len(events) != 1 || events[0].Reason != tc.reason)) {
 				t.Fatalf("unexpected audit result for %q: %v", tc.name, err)
 			}

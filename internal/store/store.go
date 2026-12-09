@@ -29,9 +29,9 @@ func (s *Store) Audit(ctx context.Context, actorType, actorID, action, targetTyp
 	return nil
 }
 
-func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEvent, error) {
+func (s *Store) ListAudit(ctx context.Context, limit int, offset int64) ([]AuditEvent, error) {
 	rows, err := s.db.Query(ctx, `SELECT id, actor_type, action, COALESCE(target_type,''), result,
-		COALESCE(host(ip_address),''), created_at FROM audit_logs ORDER BY created_at DESC LIMIT $1`, limit)
+		COALESCE(host(ip_address),''), created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

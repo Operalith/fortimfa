@@ -18,9 +18,9 @@ func (s *Store) BeginEnrollment(ctx context.Context, userID, encryptedSecret, is
 
 func (s *Store) MFA(ctx context.Context, userID string) (MFACredential, error) {
 	var mfa MFACredential
-	err := s.db.QueryRow(ctx, `SELECT status,COALESCE(secret_ciphertext,''),COALESCE(pending_secret_ciphertext,''),last_used_step
+	err := s.db.QueryRow(ctx, `SELECT status,COALESCE(secret_ciphertext,''),COALESCE(pending_secret_ciphertext,''),issuer,last_used_step
 		FROM mfa_credentials WHERE user_id=$1 AND method='totp'`, userID).Scan(
-		&mfa.Status, &mfa.SecretCiphertext, &mfa.PendingSecretCiphertext, &mfa.LastUsedStep)
+		&mfa.Status, &mfa.SecretCiphertext, &mfa.PendingSecretCiphertext, &mfa.Issuer, &mfa.LastUsedStep)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MFACredential{}, ErrNotFound
 	}

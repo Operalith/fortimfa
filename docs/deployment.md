@@ -31,6 +31,19 @@ printf '%s\n' 'choose-a-long-unique-password' | \
 
 Open `http://localhost:8080/admin/login`. Create a local test user, then ask that user to open `http://localhost:8080/portal/login`, authenticate with the local primary password, scan the QR code, confirm a current code, and save the recovery codes.
 
+## Admin accounts and authentication policy
+
+Use **My account** to change your admin password. A successful change revokes all sessions for that account. **Admin accounts** lets a super administrator create accounts with one of four roles.
+
+| Role | Panel access |
+| --- | --- |
+| Super admin | All pages and administrative operations |
+| Helpdesk | Dashboard, user list, account unlock and user MFA reset |
+| Auditor | Dashboard and both audit log tables |
+| Viewer | Dashboard and read-only user list |
+
+All roles can change their own password. In **Authentication policy**, a super administrator can set the authenticator label, accepted clock skew, lockout threshold and duration, and per-minute rate limit. Environment settings supply the defaults until a policy is saved. The saved policy applies to portal and RADIUS authentication immediately. The label is used for new enrollment, and clock skew applies when verifying codes.
+
 ## Provision AD pilot users
 
 1. Sign in as a super administrator and open **LDAP**. Select an existing source or add a new one. Use the server hostname from the TLS certificate, the AD search base, and a read-only service account. Choose **LDAP with StartTLS** (default TCP 389) or **LDAPS** (default TCP 636). Paste a verified CA certificate if the server is outside the system trust store.

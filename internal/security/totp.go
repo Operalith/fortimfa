@@ -31,6 +31,10 @@ func NewTOTP(cipher *Cipher, issuer string, skew uint) *TOTP {
 	return &TOTP{cipher: cipher, issuer: issuer, skew: skew}
 }
 
+func (t *TOTP) WithPolicy(issuer string, skew uint) *TOTP {
+	return NewTOTP(t.cipher, issuer, skew)
+}
+
 func (t *TOTP) Begin(accountName string) (Enrollment, error) {
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      t.issuer,

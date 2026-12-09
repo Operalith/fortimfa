@@ -156,9 +156,9 @@ func (s *Store) RecordAuthEvent(ctx context.Context, userID, username, source, p
 	return err
 }
 
-func (s *Store) ListAuthEvents(ctx context.Context, userID string, limit int) ([]AuthEvent, error) {
+func (s *Store) ListAuthEvents(ctx context.Context, userID string, limit int, offset int64) ([]AuthEvent, error) {
 	rows, err := s.db.Query(ctx, `SELECT id,username,source,COALESCE(second_factor,''),result,reason,COALESCE(host(source_ip),''),latency_ms,created_at
-		FROM authentication_events WHERE ($1='' OR user_id=$1::uuid) ORDER BY created_at DESC LIMIT $2`, userID, limit)
+		FROM authentication_events WHERE ($1='' OR user_id=$1::uuid) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

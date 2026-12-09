@@ -16,6 +16,10 @@ func (s *Service) BeginRADIUSChallenge(ctx context.Context, username, password s
 	started := time.Now()
 	s.metrics.AuthAttempts.Add(1)
 	username = strings.ToLower(strings.TrimSpace(username))
+	if !s.loadPolicy(ctx, &meta) {
+		s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
+		return ""
+	}
 	result := s.verifyRADIUSPrimary(ctx, username, password, meta, started)
 	if !result.OK {
 		return ""
@@ -37,7 +41,10 @@ func (s *Service) CompleteRADIUSChallenge(ctx context.Context, username, state, 
 	started := time.Now()
 	s.metrics.AuthAttempts.Add(1)
 	username = strings.ToLower(strings.TrimSpace(username))
-	if !s.withinRateLimit(ctx, username, meta.SourceIP, meta.Source) {
+	if !s.loadPolicy(ctx, &meta) {
+		return s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
+	}
+	if !s.withinRateLimit(ctx, username, meta) {
 		return s.failure(ctx, store.User{}, username, "rate_limited", "", meta, started)
 	}
 	id, err := s.redis.GetDel(ctx, radiusChallengeKey(username, state, meta)).Result()
