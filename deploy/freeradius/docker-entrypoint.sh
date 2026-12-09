@@ -58,5 +58,5 @@ export PATH
 if [ "$*" = 'radiusd -XC' ]; then
     exec radiusd -XC
 fi
-radiusd -C
-exec /docker-entrypoint.sh "$@"
+radiusd -C -l stdout
+exec /docker-entrypoint.sh "$@" -l stdout

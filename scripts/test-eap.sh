@@ -28,6 +28,7 @@ printf '%s\n' \
 	"REDIS_PASSWORD=$(openssl rand -hex 24)" \
 	"FORTIMFA_ENV_FILE=$work_dir/env" \
 	"EAP_TEST_SOURCE=$work_dir/src" \
+	"EAP_RUN_AS=$(id -u):$(id -g)" \
 	"EAP_CERT_DIR=$work_dir/certs" \
 	"RADIUS_SECRET_DIR=$work_dir/radius" \
 	"EAP_BACKEND_SUBNET=${TEST_EAP_SUBNET:-172.30.253.0/29}" \

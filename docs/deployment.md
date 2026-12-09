@@ -61,6 +61,7 @@ Use `directory create --starttls` for LDAP on TCP 389 with certificate validatio
    ```
 
 4. Start the optional gateway. The current FreeRADIUS image is Linux/amd64. An arm64 development host needs amd64 emulation.
+   On Linux, set `EAP_RUN_AS` in `.env` to the numeric `UID:GID` of the owner of the mounted certificates and secrets. Keep the key and shared secrets readable only by that owner.
 
    ```sh
    docker compose --profile eap up -d --build --wait

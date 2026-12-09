@@ -66,6 +66,7 @@ services:
   radius-eap:
     profiles: ["eap"]
     platform: linux/amd64
+    user: "${EAP_RUN_AS:-0:0}"
     build:
       context: deploy/freeradius
     environment:
