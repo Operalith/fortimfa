@@ -135,7 +135,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 
 	sourceName := fmt.Sprintf("directory-test-%d", suffix)
 	first, second := sourceName+"-first", sourceName+"-second"
-	port, ca, binds := testADServer(t, []string{first, second})
+	port, ca, binds := testADServer(t, []string{first, second, sourceName + "-disabled"})
 	encryptedPassword, err := cipher.Encrypt([]byte(testADPassword))
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	response = httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	body := response.Body.String()
-	if response.Code != 200 || !strings.Contains(body, "Verify connection and save") ||
+	if response.Code != 200 || !strings.Contains(body, "<dialog") || !strings.Contains(body, "Verify connection and save") ||
 		!strings.Contains(body, "Test connection") || !strings.Contains(body, "Edit "+sourceName) ||
 		!strings.Contains(body, testADBase) || strings.Contains(body, encryptedPassword) {
 		t.Fatalf("LDAP settings rendered incorrectly, status=%d", response.Code)
@@ -180,7 +180,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	}
 	test.Set("_csrf", csrfMatch[1])
 	response = post("/admin/directory", test)
-	if response.Code != 200 || !strings.Contains(response.Body.String(), "Connection verified for "+sourceName) || binds.Load() != 1 {
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "Connection verified for "+sourceName) || strings.Contains(response.Body.String(), "<dialog") || binds.Load() != 1 {
 		t.Fatalf("connection test status=%d, successful binds=%d", response.Code, binds.Load())
 	}
 	afterTest, err := repository.DirectorySourceByID(ctx, sourceID)
@@ -188,25 +188,48 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		t.Fatalf("connection test changed the source: %v", err)
 	}
 
-	request = httptest.NewRequest("GET", "http://example.test/admin/users", nil)
+	get := func(path, accept string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest("GET", "http://example.test"+path, nil)
+		request.Header.Set("Accept", accept)
+		request.AddCookie(cookie)
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		return response
+	}
+	response = get("/admin/directory?add=1", "")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "<dialog") || !strings.Contains(response.Body.String(), "Add AD source") {
+		t.Fatalf("add source modal is missing, status=%d", response.Code)
+	}
+	response = get("/admin/users/ad", "")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), sourceName) ||
+		!strings.Contains(response.Body.String(), "Register selected users") {
+		t.Fatalf("AD picker missing, status=%d", response.Code)
+	}
+	browsePath := "/admin/users/ad?source_id=" + sourceID
+	response = get(browsePath, "application/json")
+	body = response.Body.String()
+	if response.Code != 200 || !strings.Contains(body, first) || !strings.Contains(body, second) ||
+		strings.Contains(body, sourceName+"-disabled") || response.Header().Get("Cache-Control") != "private, no-store" || binds.Load() != 2 {
+		t.Fatalf("paged AD catalog status=%d, successful binds=%d", response.Code, binds.Load())
+	}
+	if _, err := repository.UserByUsername(ctx, first); err != store.ErrNotFound {
+		t.Fatalf("browsing AD registered a user: %v", err)
+	}
+	response = get(browsePath+"&q="+url.QueryEscape(first), "application/json")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), first) ||
+		strings.Contains(response.Body.String(), second) || binds.Load() != 3 {
+		t.Fatalf("AD search status=%d, successful binds=%d", response.Code, binds.Load())
+	}
+	form = url.Values{"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "identity": {first + "\n" + second}}
+	request = httptest.NewRequest("POST", "http://example.test/admin/users/register-ad", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Accept", "application/json")
 	request.AddCookie(cookie)
 	response = httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
-	if response.Code != 200 || !strings.Contains(response.Body.String(), sourceName) ||
-		!strings.Contains(response.Body.String(), "Register AD users") {
-		t.Fatalf("AD registration form missing, status=%d", response.Code)
-	}
-	form = url.Values{"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "identity": {"invalid user"}}
-	if response = post("/admin/users/register-ad", form); response.Code != 400 {
-		t.Fatalf("invalid AD identity submission status=%d", response.Code)
-	}
-	form.Set("identity", strings.Join([]string{first + "@example.test", "", second, "unknown-account", "invalid user", first}, "\r\n"))
-	response = post("/admin/users/register-ad", form)
-	body = response.Body.String()
-	if response.Code != 200 || !strings.Contains(body, "2 of 5 registered.") ||
-		!strings.Contains(body, "username already registered") || !strings.Contains(body, "matched 0 entries") ||
-		!strings.Contains(body, "enter an AD username or UPN") || binds.Load() != 2 {
-		t.Fatalf("batch registration status=%d, successful binds=%d", response.Code, binds.Load())
+	if response.Code != 200 || strings.Count(response.Body.String(), `"status":"Registered"`) != 2 || binds.Load() != 4 {
+		t.Fatalf("selected-user registration status=%d, successful binds=%d", response.Code, binds.Load())
 	}
 	for _, name := range []string{first, second} {
 		user, err := repository.UserByUsername(ctx, name)
@@ -214,8 +237,9 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			t.Fatalf("invalid enrollment record for %s: %v", name, err)
 		}
 	}
-	form.Set("identity", strings.Repeat(first+"\n", 101))
-	if response = post("/admin/users/register-ad", form); response.Code != 400 || binds.Load() != 2 {
-		t.Fatalf("oversized batch status=%d, successful binds=%d", response.Code, binds.Load())
+	response = get(browsePath, "application/json")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"taken":["`+first+`","`+second+`"]`) &&
+		!strings.Contains(response.Body.String(), `"taken":["`+second+`","`+first+`"]`) {
+		t.Fatalf("AD catalog did not identify usernames already in use, status=%d", response.Code)
 	}
 }

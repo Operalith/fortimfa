@@ -53,6 +53,69 @@ type ADLookup struct {
 	Err      error
 }
 
+type ADUser struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	UPN      string `json:"upn"`
+}
+
+// ListADUsers keeps the AD paging cookie on one bound connection.
+func (s *Service) ListADUsers(ctx context.Context, source store.DirectorySource, query string) ([]ADUser, bool, error) {
+	conn, err := s.bindManagedAD(ctx, source)
+	if err != nil {
+		return nil, false, err
+	}
+	defer conn.Close()
+	filter := "(&(objectCategory=person)(objectClass=user)(sAMAccountName=*)(!(userAccountControl:1.2.840.113556.1.4.803:=2))"
+	if query != "" {
+		match := "*" + ldap.EscapeFilter(query) + "*"
+		filter += "(|(sAMAccountName=" + match + ")(displayName=" + match + ")(userPrincipalName=" + match + "))"
+	}
+	paging := ldap.NewControlPaging(200)
+	request := ldap.NewSearchRequest(source.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+		0, 0, false, filter+")", []string{"sAMAccountName", "displayName", "userPrincipalName", "userAccountControl"}, []ldap.Control{paging})
+	users := make([]ADUser, 0)
+	const maxMatches = 2000
+	for scanned := 0; ; {
+		if ctx.Err() != nil {
+			return nil, false, errors.New("LDAP search timed out; narrow the search and retry")
+		}
+		result, err := conn.Search(request)
+		if err != nil {
+			return nil, false, errors.New("unable to list AD users; check the connection or narrow the search")
+		}
+		for _, entry := range result.Entries {
+			if scanned == maxMatches {
+				return users, true, nil
+			}
+			scanned++
+			username := strings.ToLower(entry.GetEqualFoldAttributeValue("sAMAccountName"))
+			if !usableADUsername(username) || !enabledADUser(entry) {
+				continue
+			}
+			users = append(users, ADUser{Username: username, Name: entry.GetEqualFoldAttributeValue("displayName"),
+				UPN: entry.GetEqualFoldAttributeValue("userPrincipalName")})
+		}
+		next, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		if !ok || len(next.Cookie) == 0 {
+			return users, false, nil
+		}
+		if scanned == maxMatches || len(result.Entries) == 0 {
+			return users, true, nil
+		}
+		paging.SetCookie(next.Cookie)
+	}
+}
+
+func enabledADUser(entry *ldap.Entry) bool {
+	flags, err := strconv.ParseUint(entry.GetEqualFoldAttributeValue("userAccountControl"), 10, 32)
+	return err == nil && flags&2 == 0
+}
+
+func usableADUsername(username string) bool {
+	return username != "" && len(username) <= 150 && !strings.ContainsAny(username, "@\\/ \t\r\n\x00")
+}
+
 // LookupADUsers resolves explicit AD identities over a single service bind.
 func (s *Service) LookupADUsers(ctx context.Context, source store.DirectorySource, identities []string) ([]ADLookup, error) {
 	var conn *ldap.Conn
@@ -93,12 +156,11 @@ func lookupADUser(conn *ldap.Conn, source store.DirectorySource, identity string
 	if !strings.EqualFold(entry.GetEqualFoldAttributeValue(attribute), identity) {
 		return "", errors.New("LDAP did not return the exact requested account")
 	}
-	flags, err := strconv.ParseUint(entry.GetEqualFoldAttributeValue("userAccountControl"), 10, 32)
-	if err != nil || flags&2 != 0 {
+	if !enabledADUser(entry) {
 		return "", errors.New("the AD account is disabled or its status is unreadable")
 	}
 	username := strings.ToLower(entry.GetEqualFoldAttributeValue("sAMAccountName"))
-	if username == "" || len(username) > 150 || strings.ContainsAny(username, "@\\/ \t\r\n\x00") {
+	if !usableADUsername(username) {
 		return "", errors.New("the account has no usable AD short username")
 	}
 	runtimeEntry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})

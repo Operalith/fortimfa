@@ -240,6 +240,7 @@ type pageData struct {
 	Registration     adRegistration
 	DirectorySources []store.DirectorySource
 	Directory        store.DirectorySource
+	DirectoryDialog  bool
 	User             store.User
 	MFA              store.MFACredential
 	AuthEvents       []store.AuthEvent

@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"net"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -69,24 +70,43 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 			if err != nil {
 				return
 			}
+			var controls *ber.Packet
 			if request.Children[1].Value == int64(ldap.ScopeBaseObject) {
 				if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString(testADBase), testADAttributes(nil)) {
 					return
 				}
+			} else if len(packet.Children) == 3 {
+				control, err := ldap.DecodeControl(packet.Children[2].Children[0])
+				if err != nil {
+					return
+				}
+				offset, _ := strconv.Atoi(string(control.(*ldap.ControlPaging).Cookie))
+				var matches []string
+				for _, username := range usernames {
+					if !strings.Contains(filter, "(|") || strings.Contains(filter, "(sAMAccountName=*"+username+"*)") {
+						matches = append(matches, username)
+					}
+				}
+				if offset < len(matches) && !sendTestADUser(conn, id, matches[offset]) {
+					return
+				}
+				page := ldap.NewControlPaging(uint32(len(matches)))
+				if offset+1 < len(matches) {
+					page.SetCookie([]byte(strconv.Itoa(offset + 1)))
+				}
+				controls = ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "")
+				controls.AppendChild(page.Encode())
 			} else {
 				for _, username := range usernames {
 					upn := username + "@example.test"
 					if strings.Contains(filter, "(sAMAccountName="+username+")") || strings.Contains(filter, "(userPrincipalName="+upn+")") {
-						attributes := testADAttributes(map[string]string{
-							"sAMAccountName": username, "userPrincipalName": upn, "userAccountControl": "512",
-						})
-						if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString("CN="+username+","+testADBase), attributes) {
+						if !sendTestADUser(conn, id, username) {
 							return
 						}
 					}
 				}
 			}
-			if !writeTestAD(conn, id, ldap.ApplicationSearchResultDone, testADStatus(ldap.LDAPResultSuccess)...) {
+			if !writeTestADResponse(conn, id, ldap.ApplicationSearchResultDone, controls, testADStatus(ldap.LDAPResultSuccess)...) {
 				return
 			}
 		default:
@@ -95,7 +115,23 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 	}
 }
 
+func sendTestADUser(conn net.Conn, id *ber.Packet, username string) bool {
+	flags := "512"
+	if strings.HasSuffix(username, "-disabled") {
+		flags = "514"
+	}
+	attributes := testADAttributes(map[string]string{
+		"displayName": username, "sAMAccountName": username,
+		"userPrincipalName": username + "@example.test", "userAccountControl": flags,
+	})
+	return writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString("CN="+username+","+testADBase), attributes)
+}
+
 func writeTestAD(conn net.Conn, id *ber.Packet, tag ber.Tag, fields ...*ber.Packet) bool {
+	return writeTestADResponse(conn, id, tag, nil, fields...)
+}
+
+func writeTestADResponse(conn net.Conn, id *ber.Packet, tag ber.Tag, controls *ber.Packet, fields ...*ber.Packet) bool {
 	packet := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	packet.AppendChild(id)
 	response := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
@@ -103,6 +139,9 @@ func writeTestAD(conn net.Conn, id *ber.Packet, tag ber.Tag, fields ...*ber.Pack
 		response.AppendChild(field)
 	}
 	packet.AppendChild(response)
+	if controls != nil {
+		packet.AppendChild(controls)
+	}
 	_, err := conn.Write(packet.Bytes())
 	return err == nil
 }

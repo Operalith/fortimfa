@@ -3,15 +3,18 @@ package http
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	nethttp "net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Operalith/fortimfa/internal/auth"
 	"github.com/Operalith/fortimfa/internal/store"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
@@ -50,6 +53,11 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	source := current
 	data := s.basePage(r, "LDAP / Active Directory")
+	if r.Method == nethttp.MethodGet {
+		data.DirectoryDialog = id != "" || r.URL.Query().Get("add") == "1"
+	} else {
+		data.DirectoryDialog = r.FormValue("action") != "test"
+	}
 	render := func(status int, problem string) {
 		sources, err := s.cfg.Store.ListADSources(ctx)
 		if err != nil {
@@ -128,7 +136,13 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 		var dbErr *pgconn.PgError
 		switch {
 		case errors.Is(err, store.ErrDirectoryChanged):
-			nethttp.Error(w, "LDAP settings changed. Reload the page before retrying.", nethttp.StatusConflict)
+			current, reloadErr := s.cfg.Store.DirectorySourceByID(ctx, id)
+			if reloadErr != nil {
+				nethttp.Error(w, "LDAP settings changed. Reopen the source before retrying.", nethttp.StatusConflict)
+				return
+			}
+			source = current
+			render(nethttp.StatusConflict, "LDAP settings changed. Review the current values before saving.")
 		case errors.As(err, &dbErr) && dbErr.ConstraintName == "ux_directory_sources_name":
 			render(nethttp.StatusConflict, "An LDAP source already uses that name.")
 		default:
@@ -138,7 +152,7 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	a := actorFrom(r)
 	_ = s.cfg.Store.Audit(ctx, "admin", a.ID, action, "directory_source", id, "success", remoteIP(r), nil)
-	nethttp.Redirect(w, r, "/admin/directory?id="+url.QueryEscape(id), nethttp.StatusSeeOther)
+	nethttp.Redirect(w, r, "/admin/directory", nethttp.StatusSeeOther)
 }
 
 var ldapHostname = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]*$")
@@ -187,18 +201,87 @@ func readDirectoryForm(r *nethttp.Request, source *store.DirectorySource) error 
 const maxADBatch = 100
 
 type adRegistration struct {
-	SourceID   string
-	Input      string
 	Error      string
 	Registered int
 	Results    []adRegistrationResult
 }
 
 type adRegistrationResult struct {
-	Identity string
-	Username string
-	Status   string
-	Detail   string
+	Identity string `json:"identity"`
+	Username string `json:"username"`
+	Status   string `json:"status"`
+	Detail   string `json:"detail"`
+}
+
+func writeADJSON(w nethttp.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (s *Server) adminADUsers(w nethttp.ResponseWriter, r *nethttp.Request) {
+	if r.Method != nethttp.MethodGet {
+		w.WriteHeader(nethttp.StatusMethodNotAllowed)
+		return
+	}
+	if actorFrom(r).Role != "super_admin" {
+		nethttp.Error(w, "super administrator required", nethttp.StatusForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Vary", "Accept")
+	if r.Header.Get("Accept") != "application/json" {
+		sources, err := s.cfg.Store.ListADSources(r.Context())
+		if err != nil {
+			nethttp.Error(w, "LDAP settings unavailable", nethttp.StatusInternalServerError)
+			return
+		}
+		data := s.basePage(r, "Register AD users")
+		for _, source := range sources {
+			if source.IsActive && (source.TLSMode == "ldaps" || source.TLSMode == "starttls") {
+				data.DirectorySources = append(data.DirectorySources, source)
+			}
+		}
+		s.render(w, nethttp.StatusOK, "ad-user-picker", data)
+		return
+	}
+	fail := func(status int, problem string) {
+		writeADJSON(w, status, map[string]string{"error": problem})
+	}
+	id := r.URL.Query().Get("source_id")
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if uuid.Validate(id) != nil || len(query) > 254 || strings.ContainsRune(query, '\x00') {
+		fail(nethttp.StatusBadRequest, "Select a directory and enter a search of up to 254 bytes.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	source, err := s.cfg.Store.DirectorySourceByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (source.Type != "active_directory" || !source.IsActive)) {
+		fail(nethttp.StatusBadRequest, "Select an active AD directory.")
+		return
+	}
+	if err != nil {
+		fail(nethttp.StatusInternalServerError, "LDAP settings unavailable.")
+		return
+	}
+	users, truncated, err := s.cfg.Auth.ListADUsers(ctx, source, query)
+	if err != nil {
+		fail(nethttp.StatusBadGateway, err.Error())
+		return
+	}
+	slices.SortFunc(users, func(a, b auth.ADUser) int { return strings.Compare(a.Username, b.Username) })
+	names := make([]string, 0, len(users))
+	for _, user := range users {
+		names = append(names, user.Username)
+	}
+	taken, err := s.cfg.Store.TakenUsernames(ctx, names)
+	if err != nil {
+		fail(nethttp.StatusInternalServerError, "Unable to check registered usernames.")
+		return
+	}
+	writeADJSON(w, nethttp.StatusOK, map[string]any{"users": users, "taken": taken, "truncated": truncated})
 }
 
 func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -211,18 +294,24 @@ func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Reques
 		nethttp.Error(w, "super administrator required", nethttp.StatusForbidden)
 		return
 	}
-	report := adRegistration{SourceID: r.FormValue("source_id"), Input: strings.TrimSpace(r.FormValue("identity"))}
+	sourceID := r.FormValue("source_id")
+	input := strings.TrimSpace(r.FormValue("identity"))
+	asJSON := r.Header.Get("Accept") == "application/json"
+	var report adRegistration
 	render := func(status int, problem string) {
+		if asJSON {
+			writeADJSON(w, status, map[string]any{"results": report.Results, "error": problem})
+			return
+		}
 		report.Error = problem
 		s.renderUsers(w, r, status, report)
 	}
-	if len(report.Input) > maxADBatch*260 {
-		report.Input = ""
+	if len(input) > maxADBatch*260 {
 		render(nethttp.StatusBadRequest, "The user list is too large. Paste up to 100 AD usernames or UPNs.")
 		return
 	}
 	var identities []string
-	for line := range strings.SplitSeq(report.Input, "\n") {
+	for line := range strings.SplitSeq(input, "\n") {
 		if identity := strings.TrimSpace(line); identity != "" {
 			identities = append(identities, identity)
 			if len(identities) > maxADBatch {
@@ -231,13 +320,13 @@ func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Reques
 			}
 		}
 	}
-	if uuid.Validate(report.SourceID) != nil || len(identities) == 0 {
+	if uuid.Validate(sourceID) != nil || len(identities) == 0 {
 		render(nethttp.StatusBadRequest, "Select a directory and enter AD usernames or UPNs, one per line.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
 	defer cancel()
-	source, err := s.cfg.Store.DirectorySourceByID(ctx, report.SourceID)
+	source, err := s.cfg.Store.DirectorySourceByID(ctx, sourceID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (source.Type != "active_directory" || !source.IsActive)) {
 		render(nethttp.StatusBadRequest, "Select an active AD directory.")
 		return
@@ -275,7 +364,7 @@ func (s *Server) adminRegisterADUser(w nethttp.ResponseWriter, r *nethttp.Reques
 		}
 		report.Results = append(report.Results, result)
 	}
-	if len(report.Results) == 1 {
+	if len(report.Results) == 1 && !asJSON {
 		result := report.Results[0]
 		switch result.Status {
 		case "Registered":

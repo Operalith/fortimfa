@@ -1,9 +1,8 @@
 {{define "directory"}}
 {{template "admin-nav" .}}
-{{template "message" .}}
-<div class="two-column">
-  <section class="panel">
-    <div class="panel-head"><h2>Directory sources</h2><a href="/admin/directory">Add source</a></div>
+{{if not .DirectoryDialog}}{{template "message" .}}{{end}}
+<section class="panel">
+    <div class="panel-head"><h2>Directory sources</h2><a class="button" href="/admin/directory?add=1">Add AD source</a></div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Name</th><th>Endpoint</th><th>Transport</th><th>Status</th><th>Actions</th></tr></thead>
@@ -30,8 +29,10 @@
       </table>
     </div>
   </section>
-  <section class="panel">
-    <h2>{{if .Directory.ID}}Edit source{{else}}Add AD source{{end}}</h2>
+{{if .DirectoryDialog}}
+<dialog id="directory-editor" class="directory-dialog" aria-labelledby="directory-editor-title" open>
+    <h2 id="directory-editor-title">{{if .Directory.ID}}Edit source{{else}}Add AD source{{end}}</h2>
+    {{template "message" .}}
     <form method="post" action="/admin/directory">
       <input type="hidden" name="_csrf" value="{{.CSRF}}">
       {{if .Directory.ID}}
@@ -54,10 +55,14 @@
         <textarea name="ca_certificate_pem" rows="4" maxlength="65536" spellcheck="false">{{.Directory.CACertificatePEM}}</textarea>
         <small class="muted">Leave blank to use the system trust store.</small>
       </label>
-      <button>Verify connection and save</button>
+      <div class="directory-actions">
+        <a class="button secondary" href="/admin/directory">Cancel</a>
+        <button>Verify connection and save</button>
+      </div>
     </form>
-  </section>
-</div>
+</dialog>
+<script src="/static/directory.js" defer></script>
+{{end}}
 {{template "foot" .}}
 {{end}}
 
@@ -66,24 +71,7 @@
   {{if eq .Actor.Role "super_admin"}}
   <section class="panel">
     <h2>Register AD users</h2>
-    {{if .DirectorySources}}
-    <form method="post" action="/admin/users/register-ad">
-      <input type="hidden" name="_csrf" value="{{.CSRF}}">
-      <label>Directory source
-        <select name="source_id" required>
-          {{range .DirectorySources}}<option value="{{.ID}}" {{if eq .ID $.Registration.SourceID}}selected{{end}}>{{.Name}}</option>{{end}}
-        </select>
-      </label>
-      <label>AD usernames or UPNs
-        <textarea name="identity" rows="5" spellcheck="false" maxlength="26000" aria-describedby="ad-user-list-help" required>{{.Registration.Input}}</textarea>
-        <small id="ad-user-list-help" class="muted">Paste one per line, up to 100 per submission.</small>
-      </label>
-      <button>Register AD users</button>
-    </form>
-    <p class="small">Each registered user activates MFA in the enrollment portal using their AD short username and password.</p>
-    {{else}}
-    <a href="/admin/directory">Configure an AD source</a>
-    {{end}}
+    <a class="button" href="/admin/users/ad">Browse AD users</a>
   </section>
   {{end}}
   <section class="panel">
@@ -120,4 +108,61 @@
   </div>
 </section>
 {{end}}
+{{end}}
+
+{{define "ad-user-picker"}}
+{{template "admin-nav" .}}
+<p><a href="/admin/users">Back to registered users</a></p>
+{{if .DirectorySources}}
+<section id="ad-user-picker" class="panel">
+  <form id="ad-search" class="directory-search" action="/admin/users/ad">
+    <label>Directory source
+      <select id="ad-source" name="source_id">
+        {{range .DirectorySources}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>Search AD users
+      <input id="ad-query" name="q" type="search" placeholder="Name, username or UPN" maxlength="254">
+    </label>
+    <button class="secondary">Search</button>
+  </form>
+  <div class="directory-actions directory-selection">
+    <button id="ad-select-matches" class="secondary" type="button" disabled>Select all results</button>
+    <button id="ad-clear" class="secondary" type="button" disabled>Clear selection</button>
+    <span id="ad-selected" role="status">0 selected</span>
+    <button id="ad-submit" type="button" disabled>Register selected users</button>
+  </div>
+  <p id="ad-message" class="muted" role="status"></p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Selected</th><th>Name</th><th>AD username</th><th>UPN</th><th>Status</th></tr></thead>
+      <tbody id="ad-rows"></tbody>
+    </table>
+  </div>
+  <div class="directory-actions directory-selection">
+    <button id="ad-previous" class="secondary" type="button" disabled>Previous</button>
+    <span id="ad-page"></span>
+    <button id="ad-next" class="secondary" type="button" disabled>Next</button>
+  </div>
+  <input id="ad-csrf" type="hidden" value="{{.CSRF}}">
+  <noscript><p>Enable JavaScript to search and select AD users.</p></noscript>
+</section>
+<section id="ad-results" class="panel" aria-labelledby="ad-results-title" hidden>
+  <h2 id="ad-results-title">Registration results</h2>
+  <p id="ad-summary" role="status"></p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>AD username</th><th>Result</th><th>Details</th></tr></thead>
+      <tbody id="ad-outcomes"></tbody>
+    </table>
+  </div>
+</section>
+<script src="/static/directory.js" defer></script>
+{{else}}
+<section class="panel">
+  <p>Add an active AD directory to browse its users.</p>
+  <a class="button" href="/admin/directory?add=1">Add AD source</a>
+</section>
+{{end}}
+{{template "foot" .}}
 {{end}}

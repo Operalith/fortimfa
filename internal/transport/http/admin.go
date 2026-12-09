@@ -18,6 +18,8 @@ func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.adminDashboard(w, r)
 	case "/admin/users":
 		s.adminUsers(w, r)
+	case "/admin/users/ad":
+		s.adminADUsers(w, r)
 	case "/admin/users/create":
 		s.adminCreateUser(w, r)
 	case "/admin/users/register-ad":
@@ -71,18 +73,6 @@ func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, statu
 		return
 	}
 	data.Users = users
-	if data.Actor.Role == "super_admin" {
-		sources, err := s.cfg.Store.ListADSources(r.Context())
-		if err != nil {
-			nethttp.Error(w, "LDAP settings unavailable", nethttp.StatusInternalServerError)
-			return
-		}
-		for _, source := range sources {
-			if source.IsActive && (source.TLSMode == "ldaps" || source.TLSMode == "starttls") {
-				data.DirectorySources = append(data.DirectorySources, source)
-			}
-		}
-	}
 	data.Registration = registration
 	data.Error = registration.Error
 	s.render(w, status, "users", data)

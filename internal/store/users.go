@@ -87,6 +87,14 @@ func (s *Store) ListUsers(ctx context.Context, query string, limit int) ([]User,
 	return users, rows.Err()
 }
 
+func (s *Store) TakenUsernames(ctx context.Context, usernames []string) ([]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT lower(username) FROM users WHERE lower(username) = ANY($1::text[])`, usernames)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func (s *Store) SetUserStatus(ctx context.Context, id, status string) error {
 	tag, err := s.db.Exec(ctx, `UPDATE users SET status=$2 WHERE id=$1`, id, status)
 	if err != nil {
