@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -52,12 +51,23 @@ func (s *Service) Authenticate(ctx context.Context, username, primaryPassword, s
 	if username == "" || primaryPassword == "" || secondFactor == "" {
 		return s.failure(ctx, store.User{}, username, "missing_credentials", "", meta, started)
 	}
+	result := s.verifyRADIUSPrimary(ctx, username, primaryPassword, meta, started)
+	if !result.OK {
+		return result
+	}
+	return s.authenticateSecondFactor(ctx, result.User, username, secondFactor, meta, started)
+}
+
+func (s *Service) verifyRADIUSPrimary(ctx context.Context, username, password string, meta Metadata, started time.Time) Result {
+	if username == "" || password == "" {
+		return s.failure(ctx, store.User{}, username, "missing_credentials", "", meta, started)
+	}
 	if !s.withinRateLimit(ctx, username, meta.SourceIP, meta.Source) {
 		return s.failure(ctx, store.User{}, username, "rate_limited", "", meta, started)
 	}
 	user, err := s.store.UserByUsername(ctx, username)
 	if err != nil {
-		_ = security.VerifyPassword(s.dummyPasswordHash, primaryPassword)
+		_ = security.VerifyPassword(s.dummyPasswordHash, password)
 		return s.failure(ctx, store.User{}, username, "invalid_credentials", "", meta, started)
 	}
 	if user.Status == "disabled" {
@@ -67,9 +77,14 @@ func (s *Service) Authenticate(ctx context.Context, username, primaryPassword, s
 		return s.failure(ctx, user, username, "account_locked", "", meta, started)
 	}
 	primaryMethod := user.SourceType
-	if !s.verifyPrimary(ctx, user, primaryPassword) {
+	if !s.verifyPrimary(ctx, user, password) {
 		return s.failure(ctx, user, username, "invalid_credentials", primaryMethod, meta, started)
 	}
+	return Result{OK: true, User: user}
+}
+
+func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User, username, secondFactor string, meta Metadata, started time.Time) Result {
+	primaryMethod := user.SourceType
 	mfa, err := s.store.MFA(ctx, user.ID)
 	if err != nil || mfa.Status != "active" || mfa.SecretCiphertext == "" {
 		return s.failure(ctx, user, username, "mfa_not_enrolled", primaryMethod, meta, started)
@@ -158,5 +173,3 @@ func (s *Service) withinRateLimit(ctx context.Context, username, ip, source stri
 	}
 	return count.Val() <= int64(s.cfg.RateLimitPerMinute)
 }
-
-var _ = errors.Is

@@ -65,19 +65,22 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 		return
 	}
 	username := rfc2865.UserName_GetString(request.Packet)
-	code := radius.CodeAccessReject
+	response := request.Response(radius.CodeAccessReject)
 	if s.config.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), s.config.PilotUsername) {
-		combined := rfc2865.UserPassword_GetString(request.Packet)
-		password, second := "", ""
-		if index := strings.LastIndex(combined, s.config.PasswordDelimiter); index >= 0 {
-			password, second = combined[:index], combined[index+len(s.config.PasswordDelimiter):]
-		}
-		result := s.auth.Authenticate(request.Context(), username, password, second, auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID})
-		if result.OK {
-			code = radius.CodeAccessAccept
+		credential := rfc2865.UserPassword_GetString(request.Packet)
+		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID}
+		if s.config.Challenge {
+			s.challenge(request, response, username, credential, meta)
+		} else if _, hasState := request.Lookup(rfc2865.State_Type); !hasState {
+			password, second := "", ""
+			if index := strings.LastIndex(credential, s.config.PasswordDelimiter); index >= 0 {
+				password, second = credential[:index], credential[index+len(s.config.PasswordDelimiter):]
+			}
+			if s.auth.Authenticate(request.Context(), username, password, second, meta).OK {
+				response.Code = radius.CodeAccessAccept
+			}
 		}
 	}
-	response := request.Response(code)
 	for _, avp := range request.Attributes {
 		if avp.Type == rfc2865.ProxyState_Type {
 			response.Add(avp.Type, avp.Attribute)
@@ -96,6 +99,25 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	}
 }
 
+func (s *Server) challenge(request *radius.Request, response *radius.Packet, username, credential string, meta auth.Metadata) {
+	states, err := rfc2865.State_Gets(request.Packet)
+	if err != nil || len(states) > 1 {
+		return
+	}
+	if len(states) == 1 {
+		// 32 random bytes encoded as unpadded base64url.
+		if len(states[0]) == 43 && s.auth.CompleteRADIUSChallenge(request.Context(), username, string(states[0]), credential, meta).OK {
+			response.Code = radius.CodeAccessAccept
+		}
+		return
+	}
+	if state := s.auth.BeginRADIUSChallenge(request.Context(), username, credential, meta); state != "" {
+		response.Code = radius.CodeAccessChallenge
+		_ = rfc2865.State_SetString(response, state)
+		_ = rfc2865.ReplyMessage_SetString(response, "Enter your authenticator code")
+	}
+}
+
 func (s *Server) validRequest(packet *radius.Packet) bool {
 	if _, eap := packet.Lookup(rfc2869.EAPMessage_Type); eap {
 		return false
@@ -106,7 +128,7 @@ func (s *Server) validRequest(packet *radius.Packet) bool {
 	}
 	if len(values) == 0 {
 		_, proxied := packet.Lookup(rfc2865.ProxyState_Type)
-		return !s.config.RequireMessageAuthenticator && !proxied
+		return !s.config.RequireMessageAuthenticator && !s.config.Challenge && !proxied
 	}
 	if len(values[0]) != md5.Size {
 		return false
