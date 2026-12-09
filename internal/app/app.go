@@ -95,7 +95,7 @@ func New() (*App, error) {
 	}
 	var radiusServer *radiusserver.Server
 	if cfg.Radius.Enabled {
-		radiusServer = radiusserver.New(cfg.Radius.Address, cfg.Radius.PasswordDelimiter, repository, cipher, authService, log, metrics)
+		radiusServer = radiusserver.New(cfg.Radius.Address, cfg.Radius.PasswordDelimiter, cfg.Radius.RequireMessageAuthenticator, repository, cipher, authService, log, metrics)
 	}
 
 	return &App{

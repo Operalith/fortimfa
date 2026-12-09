@@ -21,6 +21,28 @@ func (s *Store) DirectorySourceByID(ctx context.Context, id string) (DirectorySo
 	return source, err
 }
 
+func (s *Store) CreateLDAPSource(ctx context.Context, source DirectorySource) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO directory_sources
+		(name,type,host,port,base_dn,bind_dn,bind_password_ciphertext,ca_certificate_pem,tls_mode)
+		VALUES($1,'active_directory',$2,$3,$4,$5,$6,NULLIF($7,''),$8)`,
+		source.Name, source.Host, source.Port, source.BaseDN, source.BindDN, source.BindPasswordCiphertext, source.CACertificatePEM, source.TLSMode)
+	return err
+}
+
+func (s *Store) AddLDAPUser(ctx context.Context, sourceName, username string) error {
+	tag, err := s.db.Exec(ctx, `INSERT INTO users (username,source_id,preferred_channel,sms_enabled)
+		SELECT lower($2),id,'totp',false FROM directory_sources
+		WHERE name=$1 AND type='active_directory' AND is_active
+		AND NOT EXISTS (SELECT 1 FROM users WHERE lower(username)=lower($2))`, sourceName, username)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("active directory source missing or username already registered")
+	}
+	return nil
+}
+
 func (s *Store) CreateRadiusClient(ctx context.Context, name, ip, description, encryptedSecret string) (RadiusClient, error) {
 	var client RadiusClient
 	err := s.db.QueryRow(ctx, `INSERT INTO radius_clients(name,ip_address,shared_secret,shared_secret_ciphertext,description)

@@ -30,7 +30,8 @@ func scanUser(row pgx.Row) (User, error) {
 }
 
 func (s *Store) UserByUsername(ctx context.Context, username string) (User, error) {
-	return scanUser(s.db.QueryRow(ctx, userSelect+` WHERE lower(u.username)=lower($1)`, username))
+	return scanUser(s.db.QueryRow(ctx, userSelect+` WHERE lower(u.username)=lower($1)
+		AND (SELECT count(*) FROM users WHERE lower(username)=lower($1))=1`, username))
 }
 
 func (s *Store) UserByID(ctx context.Context, id string) (User, error) {

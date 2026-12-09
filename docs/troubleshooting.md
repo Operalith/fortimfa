@@ -26,7 +26,7 @@ Five failures lock an account for five minutes by default. A successful login af
 
 See `docs/fortigate-integration.md`. For the implemented classic PAP smoke path, start with source IP, UDP firewall/routing, shared secret, delimiter, and current TOTP. A wrong shared secret or unknown source IP is discarded before an authentication event is created.
 
-Do not diagnose a failed FortiClient IKEv2 connection as if it were classic PAP. IKEv2 uses EAP, and the current server does not implement EAP-TTLS or EAP-MSCHAPv2. Direct `diagnose test authserver radius ... pap` success proves the classic RADIUS handler only; it does not prove IPsec tunnel compatibility.
+For FortiClient IKEv2, check that the EAP gateway is listening, the client selects EAP-TTLS/PAP and validates the server certificate, and the gateway and application each have the correct source IP and corresponding secret. `diagnose test authserver radius ... pap` exercises only classic PAP and is expected to fail on the EAP-only listener.
 
 ## Logs and diagnostics
 

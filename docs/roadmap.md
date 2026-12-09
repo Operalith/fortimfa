@@ -7,9 +7,7 @@
 ## P0: FortiGate remote-access IPsec compatibility
 
 - Select and document the first supported FortiOS and FortiClient versions. The intended baseline is IKEv2, not SSL VPN or legacy IKEv1/XAuth.
-- Implement an external RADIUS EAP method compatible with FortiClient IKEv2. The leading candidate is EAP-TTLS with PAP as the inner method because FortiMFA must receive the original password for local/LDAP verification.
-- Implement EAP `State`, `Message-Authenticator`, fragmentation/reassembly, retransmission safety, TLS server certificate configuration, bounded session lifetime, and strict failure behavior.
-- Add unit, malformed-packet, replay, timeout, and real RADIUS integration tests for the EAP state machine.
+- FreeRADIUS provides EAP-TTLS state, TLS, fragmentation and packet signing. The Go engine verifies and signs the inner RADIUS hop. The integration suite covers real EAP login, bad certificate identity, invalid TOTP and replay.
 - Validate the exact `primary-password,TOTP` UX with real FortiClient and FortiGate appliances before declaring support.
 - Test UDP/500 and UDP/4500 first; treat IPsec over TCP/443 as a separate version-gated interoperability target.
 - Publish a tested FortiOS configuration only after the live matrix passes.

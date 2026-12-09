@@ -1,0 +1,24 @@
+server default {
+	listen {
+		ipaddr = 0.0.0.0
+		port = 1812
+		type = auth
+	}
+	authorize {
+		if (!&EAP-Message || &User-Password) {
+			reject
+		}
+		eap
+	}
+	authenticate {
+		eap
+	}
+	post-proxy {
+		eap
+	}
+	post-auth {
+		Post-Auth-Type REJECT {
+			eap
+		}
+	}
+}

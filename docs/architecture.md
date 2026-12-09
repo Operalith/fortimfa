@@ -7,7 +7,7 @@ FortiMFA is a deliberately small Go monolith. One binary serves the HTTPS-facing
 ```text
 FortiClient
   -> FortiGate remote-access IPsec VPN (target: IKEv2)
-  -> RADIUS EAP-TTLS/PAP (target; not implemented yet)
+  -> FreeRADIUS terminates EAP-TTLS/PAP
   -> FortiMFA primary-password,TOTP verification
   -> source-IP allowlist + RADIUS shared-secret validation
   -> local Argon2id or LDAP/AD primary authentication
@@ -16,9 +16,9 @@ FortiClient
   -> Access-Accept or Access-Reject + durable auth event
 ```
 
-The implemented transport currently handles classic RADIUS PAP only. That path is useful for protocol smoke tests and may work with legacy IKEv1/XAuth PAP, but it is not the modern release target. FortiClient IKEv2 uses EAP; FortiMFA must add and verify EAP-TTLS with PAP as the inner method so that LDAP verification receives the original primary password. EAP-MSCHAPv2 is not interchangeable with this design.
+The Go transport handles classic RADIUS PAP. FreeRADIUS handles EAP state, fragmentation and TLS for IKEv2. The inner PAP method gives the application the original primary password for LDAP verification. EAP-MSCHAPv2 is outside this design.
 
-The target architecture keeps the existing authentication service, TOTP/recovery logic, encrypted storage, and RADIUS client allowlist. The RADIUS transport will gain a stateful EAP-TTLS layer with server certificates, EAP fragmentation/reassembly, `State` and `Message-Authenticator` handling, retransmission safety, and bounded session lifetime. No production IPsec compatibility claim is valid until it passes a real FortiGate/FortiClient matrix.
+The proxy hop stays on a private Docker bridge and requires `Message-Authenticator`. The TLS server certificate belongs to FreeRADIUS. FortiClient and FortiGate versions must pass the live pilot before production rollout.
 
 ## Components
 
@@ -27,7 +27,8 @@ The target architecture keeps the existing authentication service, TOTP/recovery
 - `internal/auth`: primary-factor and TOTP/recovery orchestration, rate limiting, lockout, and LDAP.
 - `internal/security`: Argon2id, AES-256-GCM, RFC 6238 TOTP, QR generation, session/CSRF tokens, and recovery-code primitives.
 - `internal/store`: parameterized PostgreSQL persistence and atomic MFA operations.
-- `internal/radius`: FortiGate client allowlisting, encrypted shared-secret lookup, classic PAP request parsing, and RADIUS responses; EAP-TTLS is the next P0 extension.
+- `internal/radius`: exact client IP allowlisting, encrypted shared-secret lookup, PAP and RADIUS request/response authentication.
+- `deploy/freeradius`: EAP-TTLS listener and inner PAP proxy.
 - `internal/transport/http`: server-rendered admin/self-service UI, sessions, CSRF, headers, health/readiness, and metrics.
 - `migrations`: forward migrations embedded into the binary and serialized with a PostgreSQL advisory lock.
 
@@ -43,4 +44,4 @@ A pending encrypted TOTP secret is separate from the active encrypted secret. St
 
 ## Deliberate MVP limits
 
-Local users are fully operable from the admin UI. LDAP authentication is implemented for already-associated directory users, but source configuration/synchronization is postponed. SMS/Telegram tables from the original schema remain dormant. There is no EAP-TTLS transport, live IPsec interoperability proof, REST management API, MS-CHAPv2, Kubernetes chart, or advanced RBAC in this milestone.
+Local users are managed from the admin UI. LDAP authentication supports already-associated directory users. This milestone leaves directory management/sync, live IPsec interoperability, REST management, MS-CHAPv2, Kubernetes packaging and advanced RBAC open.

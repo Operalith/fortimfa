@@ -1,0 +1,33 @@
+services:
+  radius-eap:
+    ports: !reset []
+
+  eap-test:
+    image: golang:1.25.13-bookworm
+    working_dir: /src
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        apt-get update -qq
+        apt-get install -y -qq eapoltest >/dev/null
+        export TEST_EAP_UPSTREAM_SECRET="$$(cat /run/radius-secrets/fortimfa-upstream-shared-secret)"
+        export TEST_EAP_NAS_SECRET="$$(cat /run/radius-secrets/fortigate-shared-secret)"
+        go vet ./...
+        go test -race -v ./...
+        TEST_EAP_ADDR= go test -race -v ./internal/radius
+    environment:
+      TEST_DATABASE_URL: postgres://fortimfa:${POSTGRES_PASSWORD}@postgres:5432/fortimfa?sslmode=disable
+      TEST_REDIS_ADDR: redis:6379
+      TEST_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      TEST_EAP_ADDR: ${FORTIMFA_RADIUS_PROXY_IP}:1812
+      TEST_EAP_PROXY_IP: ${FORTIMFA_RADIUS_PROXY_IP}
+      TEST_EAP_CA_FILE: /run/eap-ca.crt
+      TEST_EAP_SERVER_NAME: radius.example.test
+    volumes:
+      - ${EAP_TEST_SOURCE}:/src:ro
+      - ${EAP_CERT_DIR}/ca.crt:/run/eap-ca.crt:ro
+      - ${RADIUS_SECRET_DIR}:/run/radius-secrets:ro
+    networks:
+      default:
+      eap-backend:
+        ipv4_address: ${FORTIMFA_RADIUS_UPSTREAM_IP}

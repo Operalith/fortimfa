@@ -1,8 +1,8 @@
-# FortiGate / FortiClient IPsec integration
+# FortiGate RADIUS integration
 
 ## Product direction
 
-FortiMFA targets FortiGate remote-access IPsec VPN, with FortiClient IKEv2 as the preferred modern client path. It does not target SSL VPN tunnel mode. Fortinet removed SSL VPN tunnel mode in FortiOS 7.6.3 and directs deployments to migrate to standards-based IPsec VPN.
+FortiMFA supports two integration paths: captive portal with RADIUS PAP, and a remote-access IKEv2 pilot with EAP-TTLS/PAP. Fortinet removed SSL VPN tunnel mode in FortiOS 7.6.3 and directs deployments to migrate to standards-based IPsec VPN.
 
 Vendor references:
 
@@ -10,18 +10,23 @@ Vendor references:
 - [SSL VPN tunnel mode to IPsec VPN migration](https://docs.fortinet.com/document/fortigate/latest/administration-guide/155142/ssl-vpn-tunnel-mode-to-ipsec-vpn-migration)
 - [EAP user authentication](https://docs.fortinet.com/document/fortigate/latest/administration-guide/913974/eap-user-authentication)
 
+## Captive portal pilot
+
+1. Use a protected, stable FortiMFA endpoint. Set `RADIUS_CLASSIC_BIND_IP` to its private address, `RADIUS_CLASSIC_PORT` to the chosen UDP port (default `18120`) and `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR=true`. Allow that UDP port only from the actual FortiGate source address. Confirm the deployment preserves that address through the container port mapping.
+2. Register that exact source IP as a RADIUS client in FortiMFA with a dedicated random shared secret. Create a dedicated RADIUS server in the target FortiGate VDOM with the address, port and shared secret. Set **Authentication Method** to **PAP**. On the firewall, use `source-ip` to pin the outbound address when needed. If the device exposes `require-message-authenticator`, leave it enabled. Verify the FortiGate sends signed requests before using the endpoint for the pilot.
+3. Create a pilot FortiGate user group with only the new RADIUS server. Leave **Include in every user group** off. Scope the test to a dedicated client/source and a limited destination. Keep the existing captive portal and user groups in place. If the captive portal is configured on the interface itself, a separate test interface or VLAN may be needed because its authentication settings apply to the interface.
+4. Enroll a dedicated user in FortiMFA. Open the **HTTPS** captive portal from the test client and submit that username with `primary-password,TOTP` in the password field. Test correct credentials, invalid TOTP and replay in separate captive portal authentication sessions. Observe the app's Authentication page and verify access to only the test destination. Use the existing portal form fields and submission endpoint.
+5. Remove the pilot's policy or test interface attachment before removing the pilot group/server. Avoid changing the appliance-wide portal certificate, authentication settings, the existing production policy order or the existing LDAP profile during the pilot.
+
 ## Current compatibility status
 
-The application currently implements classic RADIUS PAP over UDP 1812. That handler validates an exact FortiGate source IP and shared secret, splits a combined `primary-password,TOTP` value, verifies the local or LDAP primary factor, applies lockout/rate limiting, validates TOTP or a recovery code, prevents replay, and returns Access-Accept or Access-Reject.
+The Go application accepts RADIUS PAP. Its optional FreeRADIUS gateway accepts EAP-TTLS/PAP and proxies only the inner username and combined `primary-password,TOTP` authentication to the application. The two RADIUS hops use independent shared secrets and require `Message-Authenticator` in the EAP deployment.
 
-This classic PAP path is covered by automated and protocol-level integration tests. It is **not** proof of FortiClient IKEv2 interoperability.
+The classic PAP and EAP-TTLS/PAP paths have protocol-level integration tests. The EAP test verifies successful login, invalid TOTP, replay rejection, and rejection when the server certificate identity is wrong. FortiGate and FortiClient remain part of the live acceptance gate.
 
-Modern IKEv2 performs user authentication with EAP. Fortinet documents that FortiClient initiates EAP-MSCHAPv2 or EAP-TTLS when an external RADIUS server is used, and that EAP-TTLS/PAP must be supported by the external RADIUS server. FortiMFA does not yet implement EAP packet handling or terminate EAP-TTLS. Consequently:
+Modern IKEv2 performs user authentication with EAP. FortiClient 7.4.3 introduced the documented managed EAP-TTLS/PAP setting (`eap_method=2`). Confirm that the actual client profile can select it and validate the FreeRADIUS certificate. Use a dedicated test identity and have the pilot profile prompt for `primary-password,TOTP` on connection. [Fortinet client support](https://docs.fortinet.com/document/forticlient/7.4.0/new-features/907253/eap-ttls-support-for-ipsec-vpn-7-4-3)
 
-- live FortiClient IKEv2 authentication is not currently supported or verified;
-- `diagnose test authserver radius ... pap` success validates only the classic PAP adapter;
-- legacy IKEv1/XAuth PAP may align with the current adapter, but it is not the release target and is not claimed as supported;
-- EAP-MSCHAPv2 cannot satisfy the current LDAP design because FortiMFA needs the original primary password.
+The FortiGate PAP credential test exercises a different path from EAP and is expected to fail on the EAP-only listener. EAP-MSCHAPv2 cannot provide the cleartext password to the LDAPS bind used by FortiMFA.
 
 ## Target authentication flow
 
@@ -29,7 +34,7 @@ Modern IKEv2 performs user authentication with EAP. Fortinet documents that Fort
 FortiClient remote-access IPsec
   -> IKEv2 EAP-TTLS with inner PAP
   -> FortiGate forwards EAP through RADIUS
-  -> FortiMFA terminates EAP-TTLS
+  -> FreeRADIUS terminates EAP-TTLS
   -> inner username + "primary-password,TOTP"
   -> local Argon2id or LDAP/AD primary verification
   -> TOTP/recovery verification and replay protection
@@ -39,21 +44,16 @@ FortiClient remote-access IPsec
 
 The final configured delimiter separates the factors, so a primary password may contain earlier delimiters. A one-time recovery code may replace the TOTP value.
 
-## P0 work required before live IPsec use
+## Prepare a parallel IKEv2 pilot
 
-1. Select the initial FortiOS and FortiClient versions to support.
-2. Confirm EAP-TTLS/PAP selection and client configuration on that exact matrix.
-3. Add TLS server certificate/key configuration dedicated to EAP-TTLS.
-4. Implement RADIUS EAP `State` and `Message-Authenticator` validation.
-5. Implement EAP-TTLS fragmentation, reassembly, retransmission, expiry, and strict size limits.
-6. Extract inner PAP credentials without logging or persisting them.
-7. Reuse the existing primary-factor, TOTP, recovery, lockout, replay, audit, and metrics services.
-8. Add malformed-packet, replay, timeout, concurrency, and certificate tests.
-9. Test directly against a real FortiGate and FortiClient before publishing a supported configuration.
+1. Deploy the [EAP gateway](deployment.md#eap-ttls-pilot). Verify the FortiGate's exact source IP and the route in both directions. Use a stable pilot listener before binding the firewall object to it.
+2. Verify a non-overlapping client pool, a test ingress interface and local gateway, and one permitted destination and service. Check existing dial-up tunnels sharing the interface/address. FortiGate Network ID requires a matching, supported client configuration.
+3. Add dedicated RADIUS, user-group, IKEv2 phase-1, and phase-2 objects in the selected VDOM. Use `eap enable` and `eap-identity send-request` on the new tunnel. Limit the server object to its pilot group and restrict FortiMFA to explicitly provisioned users.
+4. Apply a policy only for the test destination and service after the tunnel authentication has passed. Record the new objects and remove them in dependency order after testing if the pilot is temporary.
 
 ## Classic PAP smoke test
 
-The existing path can still be used to validate FortiGate-to-FortiMFA routing, source-IP allowlisting, shared-secret configuration, and the application authentication pipeline.
+Use the classic handler in an isolated test network to validate the application authentication pipeline. The default Compose host mapping is loopback-only on UDP 18120. The example below assumes a separately reachable, protected classic PAP test endpoint on UDP 1812.
 
 Before testing:
 
@@ -116,7 +116,7 @@ Until this gate passes, do not attach FortiMFA to a production IPsec user group.
 
 - No RADIUS event: verify source IP, routing/firewall, UDP 1812, and the shared secret.
 - PAP smoke test rejects: verify delimiter, enrollment/account state, current TOTP, primary credentials, and NTP.
-- PAP smoke test succeeds but IKEv2 fails: this is expected with the current build because EAP-TTLS is not implemented.
+- PAP succeeds but IKEv2 fails: inspect the selected client EAP method, certificate trust/name validation, NAS source IP, and UDP routing. A PAP test cannot validate these IKEv2 requirements.
 - EAP-MSCHAPv2 is selected: the current primary-factor design cannot recover the original password for LDAP verification.
 - Repeated OTP rejection: verify NTP and wait for a fresh 30-second code; replay protection intentionally rejects a previously accepted step.
 

@@ -2,7 +2,7 @@
 
 ## Local Docker Compose
 
-Requirements are Docker Engine/Colima/Docker Desktop with Compose v2, `openssl`, and available TCP 8080 plus UDP 1812.
+Requirements are Docker Engine/Colima/Docker Desktop with Compose v2, `openssl`, and available TCP 8080 plus UDP 18120. The classic PAP port is published on loopback.
 
 ```bash
 cp .env.example .env
@@ -30,6 +30,46 @@ printf '%s\n' 'choose-a-long-unique-password' | \
 ```
 
 Open `http://localhost:8080/admin/login`. Create a local test user, then ask that user to open `http://localhost:8080/portal/login`, authenticate with the local primary password, scan the QR code, confirm a current code, and save the recovery codes.
+
+## Provision one AD pilot user
+
+Use the DC hostname from its TLS certificate and obtain the CA certificate or self-signed server certificate through an authenticated channel. The bind account needs read/search permissions only. Keep the bind password out of command arguments and history.
+
+```bash
+read -rs -p 'LDAPS bind password: ' bind_password; printf '\n'
+printf '%s\n' "$bind_password" | docker compose run --rm -T --no-deps \
+  -v "$(pwd)/secrets/ldap-ca.pem:/run/ldap-ca.pem:ro" app directory create \
+  --name 'AD pilot' --host dc.example.test --base-dn 'DC=example,DC=test' \
+  --bind-dn 'radius-bind@example.test' --ca-file /run/ldap-ca.pem --secret-stdin
+unset bind_password
+docker compose exec -T app fortimfa directory add-user --name 'AD pilot' --username ad-pilot
+```
+
+The operator enrolls only the designated AD user. That user signs in to `/portal/login` with their ordinary AD password and completes TOTP setup. The service account is only for LDAP lookup.
+
+Use `directory create --starttls` for LDAP on TCP 389 with certificate validation. For an isolated non-production pilot, `--allow-plaintext` selects unencrypted LDAP on the same port. Remove `--ca-file` and the certificate mount in plaintext mode. Both bind and user passwords travel without transport encryption in that mode.
+
+## EAP-TTLS pilot
+
+1. Use a host with a stable private listener address reachable from the FortiGate. Restrict UDP 1812 at the host or upstream firewall to the FortiGate's exact source IP. Verify that the deployment preserves this IP through Docker's published UDP port.
+2. Set `EAP_BIND_IP` to the listener address (`127.0.0.1` by default), `FORTIGATE_RADIUS_CLIENT_IP` to the verified firewall source address, and `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR=true` in `.env`. Check that `EAP_BACKEND_SUBNET` and its two configured addresses do not overlap an existing network.
+3. Use your EAP server certificate and issuing CA or generate a dedicated pilot CA. The client must trust that CA and validate the EAP server identity. Keep the CA key offline and distribute only `ca.crt` to the pilot endpoints.
+
+   ```sh
+   EAP_SERVER_NAME=radius.example.test ./scripts/generate-eap-pki.sh
+   ./scripts/generate-radius-secrets.sh
+   ```
+
+4. Start the optional gateway. The current FreeRADIUS image is Linux/amd64. An arm64 development host needs amd64 emulation.
+
+   ```sh
+   docker compose --profile eap up -d --build --wait
+   docker compose exec -T app fortimfa radius-client create \
+     --name 'EAP gateway' --ip 172.30.254.3 --secret-stdin \
+     < secrets/radius/fortimfa-upstream-shared-secret
+   ```
+
+5. Configure the FortiGate with the separate `fortigate-shared-secret` and the gateway's UDP port. Verify with a dedicated FortiClient profile. The [integration test](../scripts/test-eap.sh) uses disposable databases, a generated certificate and fixture credentials and does not publish network ports.
 
 ## Native process
 

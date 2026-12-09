@@ -30,15 +30,16 @@ services:
 
   app:
     build: .
-    env_file: .env
+    env_file: ${FORTIMFA_ENV_FILE:-.env}
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: 8080
+      RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR: ${RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR:-false}
     ports:
-      - "${HTTP_PORT:-8080}:8080"
-      - "${RADIUS_PORT:-1812}:1812/udp"
+      - "${HTTP_BIND_IP:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
+      - "${RADIUS_CLASSIC_BIND_IP:-127.0.0.1}:${RADIUS_CLASSIC_PORT:-18120}:1812/udp"
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,7 +58,75 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
+    networks:
+      default:
+      eap-backend:
+        ipv4_address: ${FORTIMFA_RADIUS_UPSTREAM_IP:-172.30.254.2}
+
+  radius-eap:
+    profiles: ["eap"]
+    platform: linux/amd64
+    build:
+      context: deploy/freeradius
+    environment:
+      FORTIGATE_RADIUS_CLIENT_IP: ${FORTIGATE_RADIUS_CLIENT_IP:-192.0.2.10}
+      FORTIGATE_RADIUS_SHARED_SECRET_FILE: /run/radius-secrets/fortigate-shared-secret
+      FORTIMFA_RADIUS_UPSTREAM_IP: ${FORTIMFA_RADIUS_UPSTREAM_IP:-172.30.254.2}
+      FORTIMFA_RADIUS_UPSTREAM_SHARED_SECRET_FILE: /run/radius-secrets/fortimfa-upstream-shared-secret
+    ports:
+      - "${EAP_BIND_IP:-127.0.0.1}:${RADIUS_PORT:-1812}:1812/udp"
+    volumes:
+      - type: bind
+        source: ${EAP_CERT_DIR:-./secrets/eap}/ca.crt
+        target: /run/eap/ca.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${EAP_CERT_DIR:-./secrets/eap}/server.crt
+        target: /run/eap/server.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${EAP_CERT_DIR:-./secrets/eap}/server.key
+        target: /run/eap/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${RADIUS_SECRET_DIR:-./secrets/radius}
+        target: /run/radius-secrets
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = radiusd && grep -q ' 00000000:0714 ' /proc/net/udp"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /opt/var/log/radius
+      - /opt/var/run/radiusd
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    networks:
+      radius-ingress:
+      eap-backend:
+        ipv4_address: ${FORTIMFA_RADIUS_PROXY_IP:-172.30.254.3}
 
 volumes:
   postgres-data:
   redis-data:
+
+networks:
+  radius-ingress:
+  eap-backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${EAP_BACKEND_SUBNET:-172.30.254.0/29}

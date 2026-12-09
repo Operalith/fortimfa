@@ -53,9 +53,10 @@ type AuthConfig struct {
 }
 
 type RadiusConfig struct {
-	Enabled           bool
-	Address           string
-	PasswordDelimiter string
+	Enabled                     bool
+	Address                     string
+	PasswordDelimiter           string
+	RequireMessageAuthenticator bool
 }
 
 // LogConfig contains logger settings.
@@ -114,9 +115,10 @@ func Load() (Config, error) {
 			RateLimitPerMinute: getEnvAsInt("RATE_LIMIT_PER_MINUTE", 20),
 		},
 		Radius: RadiusConfig{
-			Enabled:           getEnvAsBool("RADIUS_ENABLED", true),
-			Address:           getEnv("RADIUS_ADDR", ":1812"),
-			PasswordDelimiter: getEnv("RADIUS_PASSWORD_DELIMITER", ","),
+			Enabled:                     getEnvAsBool("RADIUS_ENABLED", true),
+			Address:                     getEnv("RADIUS_ADDR", ":1812"),
+			PasswordDelimiter:           getEnv("RADIUS_PASSWORD_DELIMITER", ","),
+			RequireMessageAuthenticator: getEnvAsBool("RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR", false),
 		},
 		Log: LogConfig{
 			Level: strings.ToLower(getEnv("LOG_LEVEL", "info")),

@@ -1,11 +1,11 @@
 # FortiMFA
 
-FortiMFA is an on-premise TOTP MFA and RADIUS authentication service for FortiGate remote-access IPsec VPNs. The primary product target is FortiClient with standards-based IKEv2, while the application provides administrator and self-service web portals, local or LDAP/Active Directory primary authentication, and RFC 6238 TOTP.
+FortiMFA is an on-premise TOTP MFA and RADIUS authentication service for FortiGate captive portals and remote-access IPsec VPNs. It provides administrator and self-service web portals, local or LDAP/Active Directory primary authentication, and RFC 6238 TOTP.
 
 Fortinet removed SSL VPN tunnel mode in FortiOS 7.6.3 and directs customers to IPsec VPN. FortiMFA therefore does not target SSL VPN. Google Authenticator/TOTP is the primary second factor; SMS/Telegram delivery is deliberately postponed.
 
 > [!IMPORTANT]
-> The current code implements and protocol-tests classic RADIUS PAP with a combined `primary-password,TOTP` value. Modern FortiClient IKEv2 normally uses EAP, and an external RADIUS server must support the selected end-to-end EAP method. EAP-TTLS/PAP support and live FortiOS/FortiClient interoperability are not implemented or verified yet. Treat this repository as a security-focused development MVP, not as production-ready IPsec authentication.
+> The optional FreeRADIUS profile terminates EAP-TTLS/PAP for the IKEv2 pilot. Production readiness requires a successful test through the target FortiGate and FortiClient, including validation of the EAP server certificate.
 
 ## Architecture
 
@@ -27,7 +27,8 @@ PostgreSQL stores users, Argon2id administrator/local-user password hashes, AES-
 - Local primary users: implemented and managed in the admin panel.
 - LDAP/AD primary verification: implemented for associated users; web configuration/synchronization is a next milestone.
 - Classic RADIUS PAP with `password,TOTP`: implemented and protocol-tested.
-- FortiClient IPsec IKEv2/EAP interoperability: not implemented or verified yet.
+- FortiGate captive portal: uses the PAP endpoint. See the [isolated pilot](docs/fortigate-integration.md#captive-portal-pilot).
+- EAP-TTLS/PAP: optional FreeRADIUS gateway with an integration test. Live FortiGate/FortiClient interoperability remains a release gate.
 - SMS/Telegram and MS-CHAPv2: not supported in this MVP.
 
 ## Quick start with Docker Compose
@@ -67,7 +68,7 @@ There is no default password. The bootstrap CLI reads the first admin password f
 3. The user opens `/portal/login` and signs in with that primary credential.
 4. Click **Enable MFA**, scan the QR code, and enter the current six-digit OTP.
 5. Store the ten recovery codes. They are shown only once.
-6. Add the FortiGate source IP and shared secret under **RADIUS / FortiGate**.
+6. For the EAP gateway, add the gateway's internal IP and upstream shared secret under **RADIUS / FortiGate** or use the deployment command below.
 
 An enrollment started for an already-active user does not replace the active secret until a valid code confirms the new one.
 
@@ -79,9 +80,7 @@ FortiClient users enter:
 primary-password,123456
 ```
 
-In the currently implemented classic PAP flow, FortiGate sends that value to FortiMFA. FortiMFA verifies the exact client source IP/shared secret, primary password, account state, rate limit, TOTP/recovery code, and replay counter before returning Access-Accept.
-
-This proves the application-level RADIUS and MFA behavior, but it does not prove compatibility with a modern IKEv2 tunnel. The production target is IKEv2 with a compatible EAP method, expected to be EAP-TTLS with PAP as the inner method after the exact FortiOS/FortiClient support matrix is selected. See the [FortiGate IPsec integration status and test plan](docs/fortigate-integration.md).
+FortiGate relays EAP to FreeRADIUS using RADIUS with `Message-Authenticator`. FreeRADIUS terminates EAP-TTLS and proxies the inner PAP request to the Go service over an isolated Docker network. FortiMFA checks the primary password, account state, rate limit, TOTP/recovery code, and replay counter before returning Access-Accept. See the [gateway deployment](docs/deployment.md#eap-ttls-pilot) and [FortiGate integration test plan](docs/fortigate-integration.md).
 
 ## Configuration reference
 
@@ -103,6 +102,7 @@ This proves the application-level RADIUS and MFA behavior, but it does not prove
 | `RATE_LIMIT_PER_MINUTE` | Per user/IP/source limit | `20` |
 | `RADIUS_ENABLED`, `RADIUS_ADDR` | UDP listener | `true`, `:1812` |
 | `RADIUS_PASSWORD_DELIMITER` | Primary/TOTP separator | `,` |
+| `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` | Require an authenticated PAP request; enable for an EAP-only deployment | `false` |
 | `LOG_LEVEL` | JSON log threshold | `info` |
 
 Never change `ENCRYPTION_KEY` after enrollment without a supported re-encryption procedure.
@@ -119,11 +119,11 @@ Go 1.25.13 or newer in the 1.25 release line is required; earlier 1.25 patch rel
 make check
 ```
 
-This runs formatting, vet, race-enabled unit tests, and a build. CI also runs PostgreSQL/Redis integration tests, `govulncheck`, and a container build. Critical security primitives have direct tests; clean-database and protocol smoke tests are documented and exercised during release verification.
+This runs formatting, vet, race-enabled unit tests, and a build. CI also runs PostgreSQL/Redis integration tests, `govulncheck`, a container build, and the isolated `./scripts/test-eap.sh` integration test.
 
 ## Roadmap
 
-The next P0 work is the modern IPsec authentication path: select the FortiOS/FortiClient support matrix, implement EAP-TTLS/PAP in the RADIUS layer, and pass live IKEv2 interoperability tests. LDAP/AD management, richer RADIUS administration, enrollment invitations, operator authorization, retention/telemetry, and external security review follow. SMS remains secondary. See [roadmap](docs/roadmap.md).
+The next P0 milestone is validating IKEv2 with the target FortiOS/FortiClient pair and verifying the pilot with a dedicated AD user. See [roadmap](docs/roadmap.md).
 
 ## Vendor references
 

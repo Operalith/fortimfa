@@ -50,3 +50,5 @@ jobs:
         run: go build ./cmd/fortimfa
       - name: Container build
         run: docker build -t fortimfa:ci .
+      - name: EAP-TTLS integration
+        run: ./scripts/test-eap.sh

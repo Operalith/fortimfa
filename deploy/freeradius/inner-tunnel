@@ -1,0 +1,22 @@
+server inner-tunnel {
+	authorize {
+		filter_username
+
+		if (!&User-Name) {
+			reject
+		}
+
+		if (!&User-Password) {
+			reject
+		}
+
+		update control {
+			&Proxy-To-Realm := FORTIMFA
+		}
+	}
+	pre-proxy {
+		update proxy-request {
+			&Message-Authenticator := 0x00
+		}
+	}
+}
