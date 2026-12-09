@@ -8,7 +8,8 @@ COPY default /opt/etc/raddb/sites-available/default
 COPY docker-entrypoint.sh /usr/local/bin/fortimfa-radius-entrypoint
 
 RUN chmod 0755 /usr/local/bin/fortimfa-radius-entrypoint \
-    && sed -i 's/^[[:space:]]*#[[:space:]]*suppress_secrets = yes/suppress_secrets = yes/' /opt/etc/raddb/radiusd.conf
+    && sed -i 's/^[[:space:]]*#[[:space:]]*suppress_secrets = yes/suppress_secrets = yes/' /opt/etc/raddb/radiusd.conf \
+    && chmod -R a+rX /opt/etc/raddb
 
 ENTRYPOINT ["/usr/local/bin/fortimfa-radius-entrypoint"]
 CMD ["radiusd"]
