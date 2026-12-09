@@ -28,6 +28,7 @@ type Result struct {
 	Reason       string
 	SecondFactor string
 	User         store.User
+	RADIUSGroups []string
 }
 
 type Service struct {
@@ -117,12 +118,17 @@ func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User,
 			return s.failure(ctx, user, username, "invalid_second_factor", primaryMethod, meta, started)
 		}
 	}
+	groups, err := s.radiusGroups(ctx, user)
+	if err != nil {
+		s.logger.Warn("RADIUS group lookup failed", "username", username, "error", err.Error())
+		return s.failure(ctx, user, username, "radius_group_lookup_failed", primaryMethod, meta, started)
+	}
 	_ = s.store.RecordAuthSuccess(ctx, user.ID)
 	s.metrics.AuthSuccess.Add(1)
 	latency := int(time.Since(started).Milliseconds())
 	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primaryMethod, method, "success", "authenticated", meta.SourceIP, meta.RadiusClientID, latency)
 	s.logger.Info("authentication completed", "component", "auth", "username", username, "source_ip", meta.SourceIP, "source", meta.Source, "method", method, "result", "success", "latency_ms", latency)
-	return Result{OK: true, Reason: "authenticated", SecondFactor: method, User: user}
+	return Result{OK: true, Reason: "authenticated", SecondFactor: method, User: user, RADIUSGroups: groups}
 }
 
 // AuthenticatePrimary is used for self-service portal login before TOTP has
@@ -164,7 +170,8 @@ func (s *Service) verifyPrimary(ctx context.Context, user store.User, password s
 
 func (s *Service) failure(ctx context.Context, user store.User, username, reason, primary string, meta Metadata, started time.Time) Result {
 	locked := false
-	if user.ID != "" && reason != "account_locked" && reason != "account_unavailable" && reason != "rate_limited" {
+	if user.ID != "" && reason != "account_locked" && reason != "account_unavailable" && reason != "rate_limited" &&
+		reason != "radius_group_lookup_failed" {
 		locked, _ = s.store.RecordAuthFailure(ctx, user.ID, meta.policy.MaxFailedAttempts, meta.policy.LockoutDuration)
 	}
 	if locked {

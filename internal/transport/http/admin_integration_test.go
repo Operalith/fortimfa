@@ -369,6 +369,48 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		return response
 	}
 
+	t.Run("AD group mapping", func(t *testing.T) {
+		path := "/admin/directory/groups"
+		response := get(path+"?source_id="+sourceID+"&add=1", "")
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "Pilot-IT") ||
+			!strings.Contains(response.Body.String(), "Pilot-Staff") || !strings.Contains(response.Body.String(), "Save mapping") {
+			t.Fatalf("AD group picker status=%d", response.Code)
+		}
+		for name, sid := range map[string]string{"Forti-IT": testADITSID, "Forti-Staff": testADStaffSID} {
+			form := url.Values{
+				"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "action": {"add"},
+				"ad_group": {base64.RawURLEncoding.EncodeToString([]byte(sid))}, "radius_group": {name},
+			}
+			if response := post(path, form); response.Code != 303 {
+				t.Fatalf("map AD group status=%d", response.Code)
+			}
+		}
+		response = get(path+"?source_id="+sourceID, "")
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "Forti-IT") ||
+			!strings.Contains(response.Body.String(), "Forti-Staff") {
+			t.Fatalf("saved mappings status=%d", response.Code)
+		}
+		testMappedRADIUS(t, repository, cipher, authService, logger, metrics, first, second)
+		mappings, err := repository.ADGroupMappings(ctx, sourceID)
+		if err != nil || len(mappings) != 2 {
+			t.Fatalf("unexpected mapping count: %d (%v)", len(mappings), err)
+		}
+		form := url.Values{
+			"_csrf": {csrfMatch[1]}, "source_id": {sourceID}, "mapping_id": {mappings[0].ID},
+			"previous_name": {mappings[0].RADIUSGroup}, "action": {"update"}, "radius_group": {"Edited-group"},
+		}
+		if response := post(path, form); response.Code != 303 {
+			t.Fatalf("edit AD mapping status=%d", response.Code)
+		}
+		if response := post(path, form); response.Code != 409 {
+			t.Fatalf("stale AD mapping edit status=%d", response.Code)
+		}
+		form.Set("action", "delete")
+		if response := post(path, form); response.Code != 303 {
+			t.Fatalf("delete AD mapping status=%d", response.Code)
+		}
+	})
+
 	t.Run("roles", func(t *testing.T) {
 		if response := get("/admin/accounts?add=1", ""); response.Code != 200 || !strings.Contains(response.Body.String(), "Initial password") {
 			t.Fatalf("admin account form status=%d", response.Code)

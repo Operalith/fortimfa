@@ -37,6 +37,8 @@ func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.adminUserAction(w, r)
 	case "/admin/directory":
 		s.adminDirectory(w, r)
+	case groupMappingsPath:
+		s.adminDirectoryGroups(w, r)
 	case "/admin/radius":
 		s.adminRadius(w, r)
 	case "/admin/audit":

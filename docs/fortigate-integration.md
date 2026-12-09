@@ -20,6 +20,14 @@ Vendor references:
 
 Challenge state expires after two minutes and is consumed on the first attempt. Restart login after entering an incorrect code. The FortiGate **Test User Credentials** dialog is a connectivity and credential tool, separate from the captive portal UI. Leave `RADIUS_CHALLENGE=false` for combined `primary-password,TOTP` or the current IKEv2/EAP gateway.
 
+## Separate captive portal policies by AD group
+
+1. Put the registered pilot users into the appropriate **Security** groups in AD. In FortiMFA, open **LDAP** and select **Group mappings** next to the source. Pick an AD security group and enter the RADIUS group name FortiGate should receive, such as `Forti-IT` or `Forti-Staff`.
+2. On FortiGate, create a **User Group** for each access level. In **Remote Groups**, select the existing FortiMFA RADIUS server and match the exact mapped RADIUS group name. Use each FortiGate group in the captive portal policy for its permitted destinations and services. Use explicit group matches on protected policies and keep any catch-all test policy outside those paths.
+3. Test one member of each group against its allowed and denied destinations. For users with multiple mappings, FortiMFA sends each distinct name as a separate `Fortinet-Group-Name` attribute. Verify the expected matching and policy order on the target FortiOS build.
+
+FortiMFA looks up current effective AD security group membership after MFA, including nested groups, and sends the attributes in `Access-Accept`. Mappings use the AD group SID, so a group rename within the domain retains the association. An unassigned user can still authenticate without a group attribute. A mapped source requires a successful AD group membership lookup. Its bind account must be able to read `tokenGroups`, and AD must be able to resolve effective security memberships.
+
 ## Current compatibility status
 
 The Go application accepts RADIUS PAP. Its optional FreeRADIUS gateway accepts EAP-TTLS/PAP and proxies only the inner username and combined `primary-password,TOTP` authentication to the application. The two RADIUS hops use independent shared secrets and require `Message-Authenticator` in the EAP deployment.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
+	"errors"
 	"log"
 	"log/slog"
 	"net"
@@ -66,24 +67,32 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	}
 	username := rfc2865.UserName_GetString(request.Packet)
 	response := request.Response(radius.CodeAccessReject)
+	var groups []string
 	if s.config.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), s.config.PilotUsername) {
 		credential := rfc2865.UserPassword_GetString(request.Packet)
 		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID, RequireDirectory: s.config.RequireDirectory}
 		if s.config.Challenge {
-			s.challenge(request, response, username, credential, meta)
+			groups = s.challenge(request, response, username, credential, meta)
 		} else if _, hasState := request.Lookup(rfc2865.State_Type); !hasState {
 			password, second := "", ""
 			if index := strings.LastIndex(credential, s.config.PasswordDelimiter); index >= 0 {
 				password, second = credential[:index], credential[index+len(s.config.PasswordDelimiter):]
 			}
-			if s.auth.Authenticate(request.Context(), username, password, second, meta).OK {
+			if result := s.auth.Authenticate(request.Context(), username, password, second, meta); result.OK {
 				response.Code = radius.CodeAccessAccept
+				groups = result.RADIUSGroups
 			}
 		}
 	}
 	for _, avp := range request.Attributes {
 		if avp.Type == rfc2865.ProxyState_Type {
 			response.Add(avp.Type, avp.Attribute)
+		}
+	}
+	if response.Code == radius.CodeAccessAccept && len(groups) > 0 {
+		if err := appendFortinetGroups(response, groups); err != nil {
+			response.Code = radius.CodeAccessReject
+			s.logger.Warn("unable to encode RADIUS groups", "client_ip", ip, "error", err.Error())
 		}
 	}
 	// Put the RFC 3579 Message-Authenticator first in every reply.
@@ -99,23 +108,55 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	}
 }
 
-func (s *Server) challenge(request *radius.Request, response *radius.Packet, username, credential string, meta auth.Metadata) {
+func (s *Server) challenge(request *radius.Request, response *radius.Packet, username, credential string, meta auth.Metadata) []string {
 	states, err := rfc2865.State_Gets(request.Packet)
 	if err != nil || len(states) > 1 {
-		return
+		return nil
 	}
 	if len(states) == 1 {
 		// 32 random bytes encoded as unpadded base64url.
-		if len(states[0]) == 43 && s.auth.CompleteRADIUSChallenge(request.Context(), username, string(states[0]), credential, meta).OK {
-			response.Code = radius.CodeAccessAccept
+		if len(states[0]) == 43 {
+			if result := s.auth.CompleteRADIUSChallenge(request.Context(), username, string(states[0]), credential, meta); result.OK {
+				response.Code = radius.CodeAccessAccept
+				return result.RADIUSGroups
+			}
 		}
-		return
+		return nil
 	}
 	if state := s.auth.BeginRADIUSChallenge(request.Context(), username, credential, meta); state != "" {
 		response.Code = radius.CodeAccessChallenge
 		_ = rfc2865.State_SetString(response, state)
 		_ = rfc2865.ReplyMessage_SetString(response, "Enter your authenticator code")
 	}
+	return nil
+}
+
+func appendFortinetGroups(response *radius.Packet, groups []string) error {
+	const fortinetVendorID = 12356
+	const fortinetGroupName = 1
+	// Reserve the RADIUS header and Message-Authenticator before adding attributes.
+	size := 20 + 2 + md5.Size
+	for _, attribute := range response.Attributes {
+		size += 2 + len(attribute.Attribute)
+	}
+	encoded := make([]*radius.AVP, 0, len(groups))
+	for _, group := range groups {
+		if len(group) == 0 || len(group) > store.MaxRADIUSGroupBytes {
+			return errors.New("invalid Fortinet group name length")
+		}
+		vendorValue := append([]byte{fortinetGroupName, byte(2 + len(group))}, group...)
+		attribute, err := radius.NewVendorSpecific(fortinetVendorID, vendorValue)
+		if err != nil {
+			return err
+		}
+		size += 2 + len(attribute)
+		if size > radius.MaxPacketLength {
+			return errors.New("Fortinet groups exceed the RADIUS packet size limit")
+		}
+		encoded = append(encoded, &radius.AVP{Type: rfc2865.VendorSpecific_Type, Attribute: attribute})
+	}
+	response.Attributes = append(response.Attributes, encoded...)
+	return nil
 }
 
 func (s *Server) validRequest(packet *radius.Packet) bool {

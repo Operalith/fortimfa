@@ -14,7 +14,7 @@
 
 ## Next production-hardening milestone
 
-- LDAP/AD group mapping, user synchronization, and a documented safe resync lifecycle.
+- LDAP/AD user synchronization and a documented safe resync lifecycle.
 - Admin detail page with per-user authentication history, recovery-code revoke separate from full MFA reset, and user detail pagination.
 - RADIUS client update/disable/secret rotation, accounting visibility, and expanded integration tests against the supported FortiOS releases.
 - Enrollment invitation/token workflow so an organization can require helpdesk-issued, short-lived enrollment authorization.

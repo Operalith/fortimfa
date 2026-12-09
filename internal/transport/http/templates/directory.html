@@ -18,6 +18,7 @@
                 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
                 <a class="button small-button" href="/admin/directory?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
+                <a class="button small-button" href="/admin/directory/groups?source_id={{.ID}}">Group mappings</a>
                 <button class="small-button" name="action" value="test" aria-label="Test connection for {{.Name}}">Test connection</button>
               </form>
             </td>

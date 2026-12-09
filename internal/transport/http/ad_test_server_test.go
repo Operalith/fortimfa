@@ -18,6 +18,9 @@ import (
 const testADBase = "DC=example,DC=test"
 const testADBind = "bind@example.test"
 const testADPassword = "test-directory-bind-password"
+const testADUserPassword = "test-directory-user-password"
+const testADITSID = "\x01\x01\x00\x00\x00\x00\x00\x05\x20\x10\x00\x00"
+const testADStaffSID = "\x01\x01\x00\x00\x00\x00\x00\x05\x21\x10\x00\x00"
 
 func testADServer(t *testing.T, usernames []string) (int, string, *atomic.Int32) {
 	t.Helper()
@@ -61,6 +64,12 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 			if request.Children[1].Data.String() == testADBind && request.Children[2].Data.String() == testADPassword {
 				result = ldap.LDAPResultSuccess
 				binds.Add(1)
+			} else if request.Children[2].Data.String() == testADUserPassword {
+				for _, username := range usernames {
+					if request.Children[1].Data.String() == "CN="+username+","+testADBase {
+						result = ldap.LDAPResultSuccess
+					}
+				}
 			}
 			if !writeTestAD(conn, id, ldap.ApplicationBindResponse, testADStatus(result)...) {
 				return
@@ -71,9 +80,28 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 				return
 			}
 			var controls *ber.Packet
+			base := request.Children[0].Data.String()
 			if request.Children[1].Value == int64(ldap.ScopeBaseObject) {
-				if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString(testADBase), testADAttributes(nil)) {
+				attributes := testADAttributes(nil)
+				if base == "" {
+					attributes = testADAttributes(map[string]string{"defaultNamingContext": testADBase})
+				} else if base == "CN="+usernames[0]+","+testADBase {
+					attributes.AppendChild(testADAttribute("tokenGroups", testADITSID, testADStaffSID))
+				} else if base == "CN="+usernames[1]+","+testADBase {
+					attributes = testADAttributes(map[string]string{"tokenGroups": testADStaffSID})
+				}
+				if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString(base), attributes) {
 					return
+				}
+			} else if strings.Contains(filter, "(objectCategory=group)") {
+				for name, sid := range map[string]string{"Pilot-IT": testADITSID, "Pilot-Staff": testADStaffSID} {
+					if strings.Contains(filter, "(objectSid=") && !strings.Contains(filter, "(objectSid="+ldap.EscapeFilter(sid)+")") {
+						continue
+					}
+					attributes := testADAttributes(map[string]string{"sAMAccountName": name, "objectSid": sid})
+					if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString("CN="+name+","+testADBase), attributes) {
+						return
+					}
 				}
 			} else if len(packet.Children) == 3 {
 				control, err := ldap.DecodeControl(packet.Children[2].Children[0])
@@ -160,12 +188,18 @@ func testADString(value string) *ber.Packet {
 func testADAttributes(values map[string]string) *ber.Packet {
 	attributes := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	for name, value := range values {
-		attribute := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
-		attribute.AppendChild(testADString(name))
-		set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")
-		set.AppendChild(testADString(value))
-		attribute.AppendChild(set)
-		attributes.AppendChild(attribute)
+		attributes.AppendChild(testADAttribute(name, value))
 	}
 	return attributes
+}
+
+func testADAttribute(name string, values ...string) *ber.Packet {
+	attribute := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+	attribute.AppendChild(testADString(name))
+	set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")
+	for _, value := range values {
+		set.AppendChild(testADString(value))
+	}
+	attribute.AppendChild(set)
+	return attribute
 }
