@@ -1,6 +1,6 @@
 {{define "radius"}}
 {{template "admin-nav" .}}
-{{if not .RadiusDialog}}{{template "message" .}}{{end}}
+{{if not (or .RadiusDialog .RadiusPolicyDialog)}}{{template "message" .}}{{end}}
 <section class="panel">
   <div class="panel-head">
     <h2>Allowed RADIUS clients</h2>
@@ -38,16 +38,47 @@
   </div>
 </section>
 <section class="panel radius-policy">
-  <h2>RADIUS sign-in</h2>
+  <div class="panel-head">
+    <h2>RADIUS sign-in</h2>
+    <a class="button" href="/admin/radius?policy=edit">Edit RADIUS policy</a>
+  </div>
   <dl>
-    <div><dt>Accounts</dt><dd>{{if .Config.Radius.RequireDirectory}}Directory users{{else}}Local and directory users{{end}}</dd></div>
-    {{if .Config.Radius.PilotUsername}}<div><dt>Pilot username</dt><dd>{{.Config.Radius.PilotUsername}}</dd></div>{{end}}
+    <div><dt>UDP listener</dt><dd>{{if .Config.Radius.Enabled}}<code>{{.Config.Radius.Address}}</code>{{else}}Not provisioned{{end}}</dd></div>
+    <div><dt>Requests</dt><dd>{{if and .Config.Radius.Enabled .RadiusPolicy.AcceptRequests}}Accepted from allowed clients{{else}}Disabled{{end}}</dd></div>
+    <div><dt>Accounts</dt><dd>{{if .RadiusPolicy.RequireDirectory}}Directory users{{else}}Local and directory users{{end}}</dd></div>
+    <div><dt>Message-Authenticator</dt><dd>{{if .RadiusPolicy.RequireMessageAuthenticator}}Required{{else}}Optional on direct requests{{end}}</dd></div>
+    {{if .RadiusPolicy.PilotUsername}}<div><dt>Pilot username</dt><dd>{{.RadiusPolicy.PilotUsername}}</dd></div>{{end}}
     <div>
       <dt>Credential format</dt>
-      <dd>{{if .Config.Radius.Challenge}}Password, then OTP{{else}}<code>primary-password{{.Config.Radius.PasswordDelimiter}}123456</code>{{end}}</dd>
+      <dd>{{if .RadiusPolicy.Challenge}}Password, then OTP{{else}}<code>primary-password{{.Config.Radius.PasswordDelimiter}}123456</code>{{end}}</dd>
     </div>
   </dl>
 </section>
+{{if .RadiusPolicyDialog}}
+<dialog class="editor-dialog" data-dialog-close="/admin/radius" aria-labelledby="radius-policy-title" open>
+  <h2 id="radius-policy-title">Edit RADIUS policy</h2>
+  {{template "message" .}}
+  <form method="post" action="/admin/radius">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <input type="hidden" name="action" value="policy">
+    <input type="hidden" name="version" value="{{.RadiusPolicy.Version}}">
+    <label class="inline"><input type="checkbox" name="accept_requests" {{if and .RadiusPolicy.AcceptRequests .Config.Radius.Enabled}}checked{{end}} {{if not .Config.Radius.Enabled}}disabled{{end}}> Accept RADIUS requests</label>
+    {{if not .Config.Radius.Enabled}}<p class="small">This deployment needs a UDP listener before it can accept requests.</p>{{end}}
+    <label>Sign-in format
+      <select name="mode">
+        <option value="challenge" {{if .RadiusPolicy.Challenge}}selected{{end}}>Password, then OTP</option>
+        <option value="combined" {{if not .RadiusPolicy.Challenge}}selected{{end}}>Password and OTP in one field</option>
+      </select>
+    </label>
+    <label class="inline"><input type="checkbox" name="require_message_authenticator" {{if .RadiusPolicy.RequireMessageAuthenticator}}checked{{end}}> Require Message-Authenticator</label>
+    <label class="inline"><input type="checkbox" name="require_directory" {{if .RadiusPolicy.RequireDirectory}}checked{{end}}> Allow directory accounts only</label>
+    <label>Pilot username <input name="pilot_username" value="{{.RadiusPolicy.PilotUsername}}" maxlength="150">
+      <small class="muted">Leave blank to allow all eligible accounts.</small>
+    </label>
+    <div class="editor-actions"><a class="button secondary" href="/admin/radius">Cancel</a><button type="submit">Save RADIUS policy</button></div>
+  </form>
+</dialog>
+{{end}}
 {{if .RadiusDialog}}
 <dialog class="editor-dialog" data-dialog-close="/admin/radius" aria-labelledby="radius-editor-title" open>
   <h2 id="radius-editor-title">{{if .RadiusClient.ID}}Edit RADIUS client{{else}}Add RADIUS client{{end}}</h2>

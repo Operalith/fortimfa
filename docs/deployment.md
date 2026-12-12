@@ -44,6 +44,8 @@ Use **My account** to change your admin password. A successful change revokes al
 
 All roles can change their own password. In **Authentication policy**, a super administrator can select **Edit policy** to set the authenticator label, accepted clock skew, lockout threshold and duration, and per-minute rate limit. Environment settings supply the defaults until a policy is saved. The saved policy applies to portal and RADIUS authentication immediately. The label is used for new enrollment, and clock skew applies when verifying codes.
 
+In **RADIUS / FortiGate**, **Edit RADIUS policy** controls whether the listener accepts requests, the password and OTP flow, Message-Authenticator, directory-only authentication, and the optional pilot username. Saved changes apply to the next RADIUS request. Provision the UDP listener with `RADIUS_ENABLED=true` and publish its port in the deployment first. The client list and policy edits take effect without restarting the listener.
+
 ## Provision AD pilot users
 
 1. Sign in as a super administrator and open **LDAP**. Select an existing source or add a new one. Use the server hostname from the TLS certificate, the AD search base, and a read-only service account. Choose **LDAP with StartTLS** (default TCP 389) or **LDAPS** (default TCP 636). Paste a verified CA certificate if the server is outside the system trust store.

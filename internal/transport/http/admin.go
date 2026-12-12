@@ -69,6 +69,11 @@ func (s *Server) adminDashboard(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	data.Dashboard = d
+	data.RadiusPolicy, err = s.cfg.Store.RadiusPolicy(r.Context(), s.cfg.Radius)
+	if err != nil {
+		nethttp.Error(w, "RADIUS settings unavailable", nethttp.StatusServiceUnavailable)
+		return
+	}
 	s.render(w, 200, "dashboard", data)
 }
 func (s *Server) adminUsers(w nethttp.ResponseWriter, r *nethttp.Request) {

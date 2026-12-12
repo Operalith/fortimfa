@@ -70,7 +70,7 @@ func (s *Server) RADIUSSecret(ctx context.Context, remoteAddr net.Addr) ([]byte,
 
 func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	s.metrics.RadiusRequests.Add(1)
-	if request.Code != radius.CodeAccessRequest || !s.validRequest(request.Packet) {
+	if request.Code != radius.CodeAccessRequest {
 		return
 	}
 	select {
@@ -81,6 +81,10 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), 8*time.Second)
 	defer cancel()
+	policy, err := s.store.RadiusPolicy(ctx, s.config)
+	if err != nil || !policy.AcceptRequests || !validRequest(request.Packet, policy) {
+		return
+	}
 	request = request.WithContext(ctx)
 	ip := addressIP(request.RemoteAddr)
 	client, err := s.store.RadiusClientByIP(request.Context(), ip)
@@ -90,10 +94,10 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	username := rfc2865.UserName_GetString(request.Packet)
 	response := request.Response(radius.CodeAccessReject)
 	var groups []string
-	if s.config.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), s.config.PilotUsername) {
+	if policy.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), policy.PilotUsername) {
 		credential := rfc2865.UserPassword_GetString(request.Packet)
-		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID, RequireDirectory: s.config.RequireDirectory}
-		if s.config.Challenge {
+		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID, RequireDirectory: policy.RequireDirectory}
+		if policy.Challenge {
 			groups = s.challenge(request, response, username, credential, meta)
 		} else if _, hasState := request.Lookup(rfc2865.State_Type); !hasState {
 			password, second := "", ""
@@ -181,7 +185,7 @@ func appendFortinetGroups(response *radius.Packet, groups []string) error {
 	return nil
 }
 
-func (s *Server) validRequest(packet *radius.Packet) bool {
+func validRequest(packet *radius.Packet, policy store.RadiusPolicy) bool {
 	if _, eap := packet.Lookup(rfc2869.EAPMessage_Type); eap {
 		return false
 	}
@@ -191,7 +195,7 @@ func (s *Server) validRequest(packet *radius.Packet) bool {
 	}
 	if len(values) == 0 {
 		_, proxied := packet.Lookup(rfc2865.ProxyState_Type)
-		return !s.config.RequireMessageAuthenticator && !s.config.Challenge && !proxied
+		return !policy.RequireMessageAuthenticator && !policy.Challenge && !proxied
 	}
 	if len(values[0]) != md5.Size {
 		return false

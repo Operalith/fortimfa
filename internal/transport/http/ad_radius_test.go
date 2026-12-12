@@ -66,7 +66,7 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		_ = server.Shutdown(shutdown)
 		<-done
 	}()
-	exchange := func(t *testing.T, username, credential, state string) *radius.Packet {
+	makePacket := func(t *testing.T, username, credential, state string) *radius.Packet {
 		t.Helper()
 		packet := radius.New(radius.CodeAccessRequest, []byte(shared))
 		_ = rfc2865.UserName_SetString(packet, username)
@@ -82,9 +82,13 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		mac := hmac.New(md5.New, packet.Secret)
 		mac.Write(wire)
 		_ = rfc2869.MessageAuthenticator_Set(packet, mac.Sum(nil))
+		return packet
+	}
+	exchange := func(t *testing.T, username, credential, state string) *radius.Packet {
+		t.Helper()
 		requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		reply, err := radius.Exchange(requestCtx, packet, conn.LocalAddr().String())
+		reply, err := radius.Exchange(requestCtx, makePacket(t, username, credential, state), conn.LocalAddr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,6 +144,25 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 			}
 		})
 		reportLatency(t, "RADIUS", elapsed)
+	})
+	t.Run("live RADIUS policy", func(t *testing.T) {
+		policy := store.RadiusPolicy{Challenge: true, RequireMessageAuthenticator: true, RequireDirectory: true}
+		if err := repository.SaveRadiusPolicy(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		if reply, err := radius.Exchange(requestCtx, makePacket(t, staffUser, testADUserPassword, ""), conn.LocalAddr().String()); err == nil {
+			t.Fatalf("disabled RADIUS answered with %s", reply.Code)
+		}
+		policy.Version = 1
+		policy.AcceptRequests = true
+		if err := repository.SaveRadiusPolicy(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		if reply := exchange(t, staffUser, testADUserPassword, ""); reply.Code != radius.CodeAccessChallenge {
+			t.Fatalf("enabled RADIUS returned %s instead of a challenge", reply.Code)
+		}
 	})
 }
 

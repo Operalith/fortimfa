@@ -6,6 +6,7 @@ import (
 	nethttp "net/http"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Operalith/fortimfa/internal/store"
@@ -26,11 +27,19 @@ func (s *Server) adminRadius(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	ctx := r.Context()
 	data := s.basePage(r, "RADIUS / FortiGate")
-	data.RadiusDialog = post || id != "" || r.URL.Query().Get("add") == "1"
-	if data.RadiusDialog && data.Actor.Role != "super_admin" {
+	savePolicy := post && r.FormValue("action") == "policy"
+	data.RadiusPolicyDialog = savePolicy || (!post && r.URL.Query().Get("policy") == "edit")
+	data.RadiusDialog = !data.RadiusPolicyDialog && (post || id != "" || r.URL.Query().Get("add") == "1")
+	if (data.RadiusDialog || data.RadiusPolicyDialog) && data.Actor.Role != "super_admin" {
 		nethttp.Error(w, "super administrator required", nethttp.StatusForbidden)
 		return
 	}
+	policy, err := s.cfg.Store.RadiusPolicy(ctx, s.cfg.Radius)
+	if err != nil {
+		nethttp.Error(w, "RADIUS settings unavailable", nethttp.StatusServiceUnavailable)
+		return
+	}
+	data.RadiusPolicy = policy
 	var client store.RadiusClient
 	if id != "" {
 		if uuid.Validate(id) != nil {
@@ -63,7 +72,52 @@ func (s *Server) adminRadius(w nethttp.ResponseWriter, r *nethttp.Request) {
 		if r.URL.Query().Get("deleted") == "1" {
 			data.Notice = "RADIUS client deleted."
 		}
+		if r.URL.Query().Get("policy_saved") == "1" {
+			data.Notice = "RADIUS policy saved."
+		}
 		render(nethttp.StatusOK, "")
+		return
+	}
+	if savePolicy {
+		if r.FormValue("version") != strconv.FormatInt(policy.Version, 10) {
+			render(nethttp.StatusConflict, "The RADIUS policy changed. Review the current settings before saving.")
+			return
+		}
+		next := store.RadiusPolicy{
+			Version: policy.Version, AcceptRequests: r.FormValue("accept_requests") == "on",
+			Challenge: r.FormValue("mode") == "challenge", RequireMessageAuthenticator: r.FormValue("require_message_authenticator") == "on",
+			RequireDirectory: r.FormValue("require_directory") == "on", PilotUsername: strings.TrimSpace(r.FormValue("pilot_username")),
+		}
+		data.RadiusPolicy = next
+		if mode := r.FormValue("mode"); mode != "challenge" && mode != "combined" {
+			render(nethttp.StatusBadRequest, "Choose a sign-in format.")
+			return
+		}
+		if next.Challenge && !next.RequireMessageAuthenticator {
+			render(nethttp.StatusBadRequest, "Password, then OTP requires Message-Authenticator.")
+			return
+		}
+		if next.AcceptRequests && !s.cfg.Radius.Enabled {
+			render(nethttp.StatusBadRequest, "Provision the UDP listener on this deployment before accepting requests.")
+			return
+		}
+		if !utf8.ValidString(next.PilotUsername) || utf8.RuneCountInString(next.PilotUsername) > 150 ||
+			strings.IndexFunc(next.PilotUsername, unicode.IsControl) != -1 {
+			render(nethttp.StatusBadRequest, "Enter a valid pilot username of up to 150 characters.")
+			return
+		}
+		if err := s.cfg.Store.SaveRadiusPolicy(ctx, next); errors.Is(err, store.ErrRadiusPolicyChanged) {
+			nethttp.Error(w, "The RADIUS policy changed. Reload the page before retrying.", nethttp.StatusConflict)
+			return
+		} else if err != nil {
+			nethttp.Error(w, "Unable to save the RADIUS policy.", nethttp.StatusInternalServerError)
+			return
+		}
+		_ = s.cfg.Store.Audit(ctx, "admin", data.Actor.ID, "radius_policy.update", "radius_policy", "", "success", remoteIP(r),
+			map[string]any{"accept_requests": next.AcceptRequests, "challenge": next.Challenge,
+				"require_message_authenticator": next.RequireMessageAuthenticator, "require_directory": next.RequireDirectory,
+				"pilot_username": next.PilotUsername})
+		nethttp.Redirect(w, r, "/admin/radius?policy_saved=1", nethttp.StatusSeeOther)
 		return
 	}
 	if r.FormValue("action") == "delete" {
@@ -113,7 +167,6 @@ func (s *Server) adminRadius(w nethttp.ResponseWriter, r *nethttp.Request) {
 		}
 	}
 	action := "radius_client.update"
-	var err error
 	if id == "" {
 		action = "radius_client.create"
 		var created store.RadiusClient

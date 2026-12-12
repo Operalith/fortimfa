@@ -728,6 +728,35 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		}
 	})
 
+	t.Run("RADIUS policy editor", func(t *testing.T) {
+		if response := get("/admin/radius?policy=edit", ""); response.Code != 200 ||
+			!strings.Contains(response.Body.String(), "Save RADIUS policy") {
+			t.Fatalf("RADIUS policy editor status=%d", response.Code)
+		}
+		policy, err := repository.RadiusPolicy(ctx, config.RadiusConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := url.Values{
+			"_csrf": {csrfMatch[1]}, "action": {"policy"}, "version": {strconv.FormatInt(policy.Version, 10)},
+			"mode": {"challenge"}, "require_directory": {"on"}, "pilot_username": {first},
+		}
+		if response := post("/admin/radius", form); response.Code != 400 {
+			t.Fatalf("unsigned challenge policy status=%d", response.Code)
+		}
+		form.Set("require_message_authenticator", "on")
+		if response := post("/admin/radius", form); response.Code != 303 {
+			t.Fatalf("valid RADIUS policy update status=%d", response.Code)
+		}
+		if response := post("/admin/radius", form); response.Code != 409 {
+			t.Fatalf("stale RADIUS policy update status=%d", response.Code)
+		}
+		saved, err := repository.RadiusPolicy(ctx, config.RadiusConfig{})
+		if err != nil || saved.AcceptRequests || !saved.Challenge || !saved.RequireDirectory || saved.PilotUsername != first {
+			t.Fatalf("RADIUS policy did not persist: %+v, %v", saved, err)
+		}
+	})
+
 	t.Run("audit pagination", func(t *testing.T) {
 		if _, err := pool.Exec(ctx, `INSERT INTO audit_logs(actor_type,action,result,created_at)
 			SELECT 'system','paging-audit-' || lpad(i::text,2,'0'),'success',NOW()+(61-i)*interval '1 second'

@@ -237,38 +237,40 @@ func remoteIP(r *nethttp.Request) string {
 }
 
 type pageData struct {
-	Title            string
-	Section          string
-	Actor            actor
-	CSRF             string
-	Error            string
-	Notice           string
-	AdminAccounts    []store.Admin
-	NewAdmin         store.Admin
-	AddAdmin         bool
-	Policy           store.AuthenticationPolicy
-	PolicyDialog     bool
-	AuthNavigation   auditNavigation
-	AuditNavigation  auditNavigation
-	Dashboard        store.Dashboard
-	Users            []store.User
-	Query            string
-	Registration     adRegistration
-	DirectorySources []store.DirectorySource
-	Directory        store.DirectorySource
-	DirectoryDialog  bool
-	GroupMappings    groupMappingsPage
-	MappedADGroups   []store.ADGroupMappingSummary
-	User             store.User
-	MFA              store.MFACredential
-	AuthEvents       []store.AuthEvent
-	AuditEvents      []store.AuditEvent
-	RadiusClients    []store.RadiusClient
-	RadiusClient     store.RadiusClient
-	RadiusDialog     bool
-	RecoveryCodes    []string
-	ManualSecret     string
-	Config           Config
+	Title              string
+	Section            string
+	Actor              actor
+	CSRF               string
+	Error              string
+	Notice             string
+	AdminAccounts      []store.Admin
+	NewAdmin           store.Admin
+	AddAdmin           bool
+	Policy             store.AuthenticationPolicy
+	PolicyDialog       bool
+	AuthNavigation     auditNavigation
+	AuditNavigation    auditNavigation
+	Dashboard          store.Dashboard
+	Users              []store.User
+	Query              string
+	Registration       adRegistration
+	DirectorySources   []store.DirectorySource
+	Directory          store.DirectorySource
+	DirectoryDialog    bool
+	GroupMappings      groupMappingsPage
+	MappedADGroups     []store.ADGroupMappingSummary
+	User               store.User
+	MFA                store.MFACredential
+	AuthEvents         []store.AuthEvent
+	AuditEvents        []store.AuditEvent
+	RadiusClients      []store.RadiusClient
+	RadiusClient       store.RadiusClient
+	RadiusDialog       bool
+	RadiusPolicy       store.RadiusPolicy
+	RadiusPolicyDialog bool
+	RecoveryCodes      []string
+	ManualSecret       string
+	Config             Config
 }
 
 func (s *Server) render(w nethttp.ResponseWriter, status int, page string, data pageData) {
