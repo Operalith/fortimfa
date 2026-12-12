@@ -30,14 +30,14 @@ func (s *Store) DirectorySourceByID(ctx context.Context, id string) (DirectorySo
 }
 
 func (s *Store) ListADSources(ctx context.Context) ([]DirectorySource, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,host,port,tls_mode,is_active
+	rows, err := s.db.Query(ctx, `SELECT id,name,host,port,tls_mode,is_active,updated_at
 		FROM directory_sources WHERE type='active_directory' ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectorySource, error) {
 		var source DirectorySource
-		err := row.Scan(&source.ID, &source.Name, &source.Host, &source.Port, &source.TLSMode, &source.IsActive)
+		err := row.Scan(&source.ID, &source.Name, &source.Host, &source.Port, &source.TLSMode, &source.IsActive, &source.UpdatedAt)
 		return source, err
 	})
 }
@@ -131,7 +131,7 @@ func (s *Store) UpdateRadiusClient(ctx context.Context, client RadiusClient, enc
 }
 
 func (s *Store) ListRadiusClients(ctx context.Context) ([]RadiusClient, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,host(ip_address),COALESCE(description,''),is_active
+	rows, err := s.db.Query(ctx, `SELECT id,name,host(ip_address),COALESCE(description,''),is_active,updated_at
 		FROM radius_clients ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func (s *Store) ListRadiusClients(ctx context.Context) ([]RadiusClient, error) {
 	var clients []RadiusClient
 	for rows.Next() {
 		var client RadiusClient
-		if err := rows.Scan(&client.ID, &client.Name, &client.IPAddress, &client.Description, &client.IsActive); err != nil {
+		if err := rows.Scan(&client.ID, &client.Name, &client.IPAddress, &client.Description, &client.IsActive, &client.UpdatedAt); err != nil {
 			return nil, err
 		}
 		clients = append(clients, client)

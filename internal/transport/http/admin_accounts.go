@@ -9,6 +9,7 @@ import (
 
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -111,6 +112,16 @@ func (s *Server) adminAccounts(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	ctx := r.Context()
 	data := s.basePage(r, "Admin accounts")
+	if post && r.FormValue("action") == "delete" {
+		id := r.FormValue("id")
+		if uuid.Validate(id) != nil {
+			nethttp.NotFound(w, r)
+			return
+		}
+		err := s.cfg.Store.DeleteAdmin(ctx, id, deletionActor(r))
+		s.finishDeletion(w, r, err, "/admin/accounts", "admin account")
+		return
+	}
 	data.AddAdmin = post || r.URL.Query().Get("add") == "1"
 	data.NewAdmin.Role = "viewer"
 	render := func(status int, problem string) {
@@ -123,6 +134,9 @@ func (s *Server) adminAccounts(w nethttp.ResponseWriter, r *nethttp.Request) {
 		data.Error = problem
 		if !post && r.URL.Query().Get("created") == "1" {
 			data.Notice = "Admin account created."
+		}
+		if !post && r.URL.Query().Get("deleted") == "1" {
+			data.Notice = "Admin account deleted."
 		}
 		s.render(w, status, "admin-accounts", data)
 	}

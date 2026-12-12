@@ -272,7 +272,8 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	response = get("/portal/login", "")
 	body = response.Body.String()
 	if response.Code != 200 || !strings.Contains(body, `type="password" name="password"`) ||
-		!strings.Contains(body, `aria-controls="portal-password"`) || !strings.Contains(body, "Show password") {
+		!strings.Contains(body, `aria-controls="portal-password" aria-label="Show password"`) ||
+		!strings.Contains(body, `class="password-eye-slash"`) {
 		t.Fatalf("portal password visibility control missing, status=%d", response.Code)
 	}
 
@@ -476,8 +477,18 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			t.Fatalf("stale AD mapping edit status=%d", response.Code)
 		}
 		form.Set("action", "delete")
-		if response := post(path, form); response.Code != 303 {
+		if response := post(path, form); response.Code != 409 {
+			t.Fatalf("unmap accepted a stale mapping: %d", response.Code)
+		}
+		form.Set("previous_name", "Edited-group")
+		if response := post(path, form); response.Code != 303 || !strings.Contains(response.Header().Get("Location"), "unmapped=1") {
 			t.Fatalf("delete AD mapping status=%d", response.Code)
+		}
+		if mappings, err := repository.ADGroupMappings(ctx, sourceID); err != nil || len(mappings) != 1 {
+			t.Fatalf("unmap did not leave the other mapping in place: %v", err)
+		}
+		if current, err := repository.UserByUsername(ctx, first); err != nil || current.MFAStatus != "active" {
+			t.Fatalf("unmap changed user enrollment: %v", err)
 		}
 	})
 
@@ -513,11 +524,114 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 				if response := asAdmin(newCookie, "POST", "/admin/users/action", action); response.Code != 303 {
 					t.Fatalf("helpdesk unlock status=%d", response.Code)
 				}
-				action.Set("action", "disable")
-				if response := asAdmin(newCookie, "POST", "/admin/users/action", action); response.Code != 403 {
-					t.Fatalf("helpdesk disable status=%d", response.Code)
+				for _, prohibited := range []string{"disable", "delete"} {
+					action.Set("action", prohibited)
+					if response := asAdmin(newCookie, "POST", "/admin/users/action", action); response.Code != 403 {
+						t.Fatalf("helpdesk %s status=%d", prohibited, response.Code)
+					}
 				}
 			}
+		}
+	})
+
+	t.Run("delete records and revoke sessions", func(t *testing.T) {
+		deleteForm := func(id string) url.Values {
+			return url.Values{"_csrf": {csrfMatch[1]}, "action": {"delete"}, "id": {id}}
+		}
+		sourceForm := deleteForm(sourceID)
+		sourceForm.Set("version", strconv.FormatInt(source.UpdatedAt.UnixMicro(), 10))
+		if response := post("/admin/directory", sourceForm); response.Code != 409 || !strings.Contains(response.Body.String(), "still has registered users") {
+			t.Fatalf("deleting LDAP source with users status=%d", response.Code)
+		}
+		linked, err := repository.UserByUsername(ctx, first)
+		if err != nil || linked.SourceID == nil || *linked.SourceID != sourceID {
+			t.Fatalf("blocked deletion changed the account source: %v", err)
+		}
+		if err := repository.RecordAuthEvent(ctx, linked.ID, linked.Username, "radius", "active_directory", "totp", "success", "synthetic_delete_test", "", client.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		token := []byte("synthetic user session")
+		if err := repository.CreateUserSession(ctx, token, linked.ID, "", "", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{first, second, autoMember} {
+			current, err := repository.UserByUsername(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response := post("/admin/users/action", deleteForm(current.ID)); response.Code != 303 {
+				t.Fatalf("user deletion status=%d", response.Code)
+			}
+		}
+		if _, err := repository.SessionByToken(ctx, token, "user"); err != store.ErrNotFound {
+			t.Fatalf("deleted user's session remained: %v", err)
+		}
+		if _, err := repository.MFA(ctx, linked.ID); err != store.ErrNotFound {
+			t.Fatalf("deleted user's MFA remained: %v", err)
+		}
+		if err := repository.CreateUserSession(ctx, token, linked.ID, "", "", time.Hour); err != store.ErrNotFound {
+			t.Fatalf("deleted user could create a session: %v", err)
+		}
+		if response := post("/admin/users/action", deleteForm(linked.ID)); response.Code != 404 {
+			t.Fatalf("repeat user deletion status=%d", response.Code)
+		}
+		if response := post("/admin/directory", sourceForm); response.Code != 303 {
+			t.Fatalf("empty source deletion status=%d", response.Code)
+		}
+		if mappings, err := repository.ADGroupMappings(ctx, sourceID); err != nil || len(mappings) != 0 {
+			t.Fatalf("source's mappings remained after deletion: %v", err)
+		}
+
+		clientForm := deleteForm(client.ID)
+		clientForm.Set("version", strconv.FormatInt(meta.UpdatedAt.UnixMicro(), 10))
+		if response := post("/admin/radius", clientForm); response.Code != 409 {
+			t.Fatalf("RADIUS deletion accepted a stale version: %d", response.Code)
+		}
+		currentClient, err := repository.RadiusClientByID(ctx, client.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientForm.Set("version", strconv.FormatInt(currentClient.UpdatedAt.UnixMicro(), 10))
+		if response := post("/admin/radius", clientForm); response.Code != 303 {
+			t.Fatalf("RADIUS client deletion status=%d", response.Code)
+		}
+		if _, err := repository.RadiusClientByIP(ctx, updatedIP); err != store.ErrNotFound {
+			t.Fatalf("deleted RADIUS client remained usable: %v", err)
+		}
+		var eventRetained bool
+		err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM authentication_events WHERE username=$1
+			AND reason='synthetic_delete_test' AND user_id IS NULL AND radius_client_id IS NULL)`, first).Scan(&eventRetained)
+		if err != nil || !eventRetained {
+			t.Fatalf("user/client deletion lost authentication history: %v", err)
+		}
+
+		if response := post("/admin/accounts", deleteForm(admin.ID)); response.Code != 409 {
+			t.Fatalf("self-deletion status=%d", response.Code)
+		}
+		viewer, err := repository.AdminByUsername(ctx, fmt.Sprintf("viewer-%d", suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		viewerCookie, status := loginAs(viewer.Username, "synthetic initial admin password")
+		if status != 303 || viewerCookie == nil {
+			t.Fatalf("viewer login before deletion status=%d", status)
+		}
+		viewerForm := deleteForm(viewer.ID)
+		viewerForm.Del("_csrf")
+		if response := post("/admin/accounts", viewerForm); response.Code != 403 {
+			t.Fatalf("admin deletion without CSRF status=%d", response.Code)
+		}
+		if response := post("/admin/accounts", deleteForm(viewer.ID)); response.Code != 303 {
+			t.Fatalf("admin deletion status=%d", response.Code)
+		}
+		if _, err := repository.SessionByToken(ctx, security.TokenHash(viewerCookie.Value), "admin"); err != store.ErrNotFound {
+			t.Fatalf("deleted admin's session remained: %v", err)
+		}
+		var deletionKinds int
+		err = pool.QueryRow(ctx, `SELECT count(DISTINCT action) FROM audit_logs WHERE actor_id=$1 AND result='success'
+			AND action IN ('user.delete','directory.delete','radius_client.delete','admin.delete','directory.group_mapping.delete')`, admin.ID).Scan(&deletionKinds)
+		if err != nil || deletionKinds != 5 {
+			t.Fatalf("missing deletion audit records, kinds=%d: %v", deletionKinds, err)
 		}
 	})
 

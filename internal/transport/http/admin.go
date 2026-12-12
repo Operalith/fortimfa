@@ -1,12 +1,15 @@
 package http
 
 import (
+	"errors"
 	nethttp "net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/Operalith/fortimfa/internal/security"
+	"github.com/Operalith/fortimfa/internal/store"
+	"github.com/google/uuid"
 )
 
 func (s *Server) adminRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -95,6 +98,9 @@ func (s *Server) renderUsers(w nethttp.ResponseWriter, r *nethttp.Request, statu
 	}
 	data.Registration = registration
 	data.Error = registration.Error
+	if r.Method == nethttp.MethodGet && r.URL.Query().Get("deleted") == "1" {
+		data.Notice = "User deleted."
+	}
 	s.render(w, status, "users", data)
 }
 func (s *Server) adminCreateUser(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -128,6 +134,15 @@ func (s *Server) adminUserAction(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	id := r.FormValue("id")
 	action := r.FormValue("action")
+	if action == "delete" {
+		if uuid.Validate(id) != nil {
+			nethttp.NotFound(w, r)
+			return
+		}
+		err := s.cfg.Store.DeleteUser(r.Context(), id, deletionActor(r))
+		s.finishDeletion(w, r, err, "/admin/users", "user")
+		return
+	}
 	result := "success"
 	var err error
 	switch action {
@@ -153,6 +168,28 @@ func (s *Server) adminUserAction(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	nethttp.Redirect(w, r, "/admin/users", 303)
+}
+
+func deletionActor(r *nethttp.Request) store.AdminAction {
+	return store.AdminAction{ActorID: actorFrom(r).ID, IP: remoteIP(r)}
+}
+
+func (s *Server) finishDeletion(w nethttp.ResponseWriter, r *nethttp.Request, err error, path, label string) {
+	switch {
+	case err == nil:
+		nethttp.Redirect(w, r, path+"?deleted=1", nethttp.StatusSeeOther)
+	case errors.Is(err, store.ErrNotFound):
+		nethttp.NotFound(w, r)
+	case errors.Is(err, store.ErrDirectoryChanged), errors.Is(err, store.ErrRadiusClientChanged):
+		nethttp.Error(w, "This "+label+" changed. Reload the page before deleting it.", nethttp.StatusConflict)
+	case errors.Is(err, store.ErrDeleteOwnAdmin):
+		nethttp.Error(w, "You cannot delete the administrator account you are signed in with.", nethttp.StatusConflict)
+	case errors.Is(err, store.ErrDeleteAdminActor):
+		nethttp.Error(w, "An active super administrator is required.", nethttp.StatusForbidden)
+	default:
+		s.cfg.Logger.Error("admin deletion failed", "target_type", label, "error", err.Error())
+		nethttp.Error(w, "Unable to delete the "+label+".", nethttp.StatusInternalServerError)
+	}
 }
 
 const auditPageSize = 50

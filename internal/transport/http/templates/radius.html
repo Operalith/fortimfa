@@ -18,7 +18,17 @@
           <td><code>{{.IPAddress}}</code></td>
           <td>{{.Description}}</td>
           <td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}Active{{else}}Disabled{{end}}</span></td>
-          {{if eq $.Actor.Role "super_admin"}}<td><a class="button small-button" href="/admin/radius?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a></td>{{end}}
+          {{if eq $.Actor.Role "super_admin"}}
+          <td>
+            <form class="inline" method="post" action="/admin/radius">
+              <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <input type="hidden" name="version" value="{{.UpdatedAt.UnixMicro}}">
+              <a class="button small-button" href="/admin/radius?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
+              <button class="small-button danger" name="action" value="delete" data-confirm="Delete RADIUS client {{.Name}}? This FortiMFA listener will stop accepting new requests from it." aria-label="Delete RADIUS client {{.Name}}" hidden>Delete</button>
+            </form>
+          </td>
+          {{end}}
         </tr>
         {{else}}
         <tr><td class="empty" colspan="{{if eq .Actor.Role "super_admin"}}5{{else}}4{{end}}">No RADIUS clients configured.</td></tr>

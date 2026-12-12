@@ -60,7 +60,22 @@ func (s *Server) adminRadius(w nethttp.ResponseWriter, r *nethttp.Request) {
 		s.render(w, status, "radius", data)
 	}
 	if !post {
+		if r.URL.Query().Get("deleted") == "1" {
+			data.Notice = "RADIUS client deleted."
+		}
 		render(nethttp.StatusOK, "")
+		return
+	}
+	if r.FormValue("action") == "delete" {
+		if client.ID == "" {
+			nethttp.NotFound(w, r)
+			return
+		}
+		err := store.ErrRadiusClientChanged
+		if r.FormValue("version") == strconv.FormatInt(client.UpdatedAt.UnixMicro(), 10) {
+			err = s.cfg.Store.DeleteRadiusClient(ctx, client, deletionActor(r))
+		}
+		s.finishDeletion(w, r, err, "/admin/radius", "RADIUS client")
 		return
 	}
 	if id != "" && r.FormValue("version") != strconv.FormatInt(client.UpdatedAt.UnixMicro(), 10) {

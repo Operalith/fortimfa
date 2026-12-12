@@ -17,9 +17,11 @@
               <form class="inline" method="post" action="/admin/directory">
                 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
+                <input type="hidden" name="version" value="{{.UpdatedAt.UnixMicro}}">
                 <a class="button small-button" href="/admin/directory?id={{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
                 <a class="button small-button" href="/admin/directory/groups?source_id={{.ID}}">Group mappings</a>
                 <button class="small-button" name="action" value="test" aria-label="Test connection for {{.Name}}">Test connection</button>
+                <button class="small-button danger" name="action" value="delete" data-confirm="Delete LDAP source {{.Name}} and its group mappings from FortiMFA?" aria-label="Delete LDAP source {{.Name}}" hidden>Delete</button>
               </form>
             </td>
           </tr>

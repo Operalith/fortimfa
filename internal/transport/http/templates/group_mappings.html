@@ -55,11 +55,12 @@
               <input type="hidden" name="_csrf" value="{{$.CSRF}}">
               <input type="hidden" name="source_id" value="{{$p.SourceID}}">
               <input type="hidden" name="mapping_id" value="{{.ID}}">
+              <input type="hidden" name="previous_name" value="{{.RADIUSGroup}}">
               <input type="hidden" name="q" value="{{$p.Query}}">
               <input type="hidden" name="page" value="{{$p.Navigation.Number}}">
               <a class="button small-button" href="{{$p.URL}}&amp;mapping_id={{.ID}}">Edit</a>
               <button class="small-button" name="action" value="register" aria-label="Register members of {{.ADGroupName}}">Register members</button>
-              <button class="small-button danger" name="action" value="delete">Remove</button>
+              <button class="small-button danger" name="action" value="delete" data-confirm="Unmap {{.ADGroupName}} from {{.RADIUSGroup}}? Registered users keep their accounts." aria-label="Unmap {{.ADGroupName}}" hidden>Unmap</button>
             </form>
           </td>
         </tr>

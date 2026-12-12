@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,11 +16,16 @@ type Store struct {
 func New(db *pgxpool.Pool) *Store { return &Store{db: db} }
 
 func (s *Store) Audit(ctx context.Context, actorType, actorID, action, targetType, targetID, result, ip string, details map[string]any) error {
+	return writeAudit(ctx, s.db.Exec, actorType, actorID, action, targetType, targetID, result, ip, details)
+}
+
+func writeAudit(ctx context.Context, exec func(context.Context, string, ...any) (pgconn.CommandTag, error),
+	actorType, actorID, action, targetType, targetID, result, ip string, details map[string]any) error {
 	data, err := json.Marshal(details)
 	if err != nil {
 		return fmt.Errorf("marshal audit details: %w", err)
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO audit_logs
+	_, err = exec(ctx, `INSERT INTO audit_logs
 		(actor_type, actor_id, action, target_type, target_id, result, ip_address, details)
 		VALUES ($1, NULLIF($2,'')::uuid, $3, NULLIF($4,''), NULLIF($5,'')::uuid, $6, NULLIF($7,'')::inet, $8)`,
 		actorType, actorID, action, targetType, targetID, result, ip, data)

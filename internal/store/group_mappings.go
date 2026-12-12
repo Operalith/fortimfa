@@ -109,10 +109,11 @@ func (s *Store) UpdateADGroupMapping(ctx context.Context, sourceID, id, previous
 	return err
 }
 
-func (s *Store) DeleteADGroupMapping(ctx context.Context, sourceID, id string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM ad_radius_group_mappings WHERE directory_source_id=$1 AND id=$2`, sourceID, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
+func (s *Store) DeleteADGroupMapping(ctx context.Context, sourceID, id, previous string, by AdminAction) error {
+	return s.deleteAsAdmin(ctx, by, "directory.group_mapping.delete", "directory_source", sourceID, func(tx pgx.Tx) (map[string]any, error) {
+		var group, radiusGroup string
+		err := tx.QueryRow(ctx, `DELETE FROM ad_radius_group_mappings WHERE directory_source_id=$1 AND id=$2 AND radius_group=$3
+			RETURNING ad_group_name,radius_group`, sourceID, id, previous).Scan(&group, &radiusGroup)
+		return map[string]any{"mapping_id": id, "ad_group": group, "radius_group": radiusGroup}, err
+	})
 }

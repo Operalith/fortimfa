@@ -200,7 +200,7 @@ func (s *Server) newSession(w nethttp.ResponseWriter, r *nethttp.Request, actorT
 	if actorType == "admin" {
 		err = s.cfg.Store.CreateAdminSession(r.Context(), security.TokenHash(token), actorID, verifiedAdminHash, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
 	} else {
-		_, err = s.cfg.Store.CreateSession(r.Context(), security.TokenHash(token), actorType, actorID, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
+		err = s.cfg.Store.CreateUserSession(r.Context(), security.TokenHash(token), actorID, remoteIP(r), r.UserAgent(), s.cfg.Security.SessionTTL)
 	}
 	if err != nil {
 		return err

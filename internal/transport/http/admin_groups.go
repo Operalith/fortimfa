@@ -149,6 +149,9 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 		}
 		data.GroupMappings = page
 		data.Error = problem
+		if !post && r.URL.Query().Get("unmapped") == "1" {
+			data.Notice = "AD group unmapped."
+		}
 		if !post && r.URL.Query().Get("saved") == "1" {
 			data.Notice = "Group mappings updated."
 			q := r.URL.Query()
@@ -211,7 +214,11 @@ func (s *Server) adminDirectoryGroups(w nethttp.ResponseWriter, r *nethttp.Reque
 			err = s.cfg.Store.UpdateADGroupMapping(ctx, id, mapping.ID, r.FormValue("previous_name"), page.RADIUSGroup)
 			mapping.RADIUSGroup = page.RADIUSGroup
 		} else {
-			err = s.cfg.Store.DeleteADGroupMapping(ctx, id, mapping.ID)
+			err = s.cfg.Store.DeleteADGroupMapping(ctx, id, mapping.ID, r.FormValue("previous_name"), deletionActor(r))
+			if err == nil {
+				nethttp.Redirect(w, r, page.URL+"&unmapped=1", nethttp.StatusSeeOther)
+				return
+			}
 		}
 	}
 	if err != nil {

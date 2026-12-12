@@ -22,10 +22,24 @@
   <div class="panel-head"><h2>Panel administrators</h2><a class="button" href="/admin/accounts?add=1">Add admin</a></div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th scope="col">Username</th><th scope="col">Full name</th><th scope="col">Role</th><th scope="col">Status</th></tr></thead>
+      <thead><tr><th scope="col">Username</th><th scope="col">Full name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody>
         {{range .AdminAccounts}}
-        <tr><td><strong>{{.Username}}</strong></td><td>{{.FullName}}</td><td>{{.Role}}</td><td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}Active{{else}}Disabled{{end}}</span></td></tr>
+        <tr>
+          <td><strong>{{.Username}}</strong></td><td>{{.FullName}}</td><td>{{.Role}}</td>
+          <td><span class="tag {{if .IsActive}}ok{{else}}warn{{end}}">{{if .IsActive}}Active{{else}}Disabled{{end}}</span></td>
+          <td>
+            {{if eq .ID $.Actor.ID}}
+            <span class="muted">Current account</span>
+            {{else}}
+            <form class="inline" method="post" action="/admin/accounts">
+              <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <button class="small-button danger" name="action" value="delete" data-confirm="Delete administrator {{.Username}} and revoke their sessions?" aria-label="Delete admin account {{.Username}}" hidden>Delete</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
         {{end}}
       </tbody>
     </table>

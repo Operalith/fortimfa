@@ -26,13 +26,13 @@ func (s *Store) CreateAdminWithRole(ctx context.Context, username, passwordHash,
 }
 
 func (s *Store) ListAdmins(ctx context.Context) ([]Admin, error) {
-	rows, err := s.db.Query(ctx, `SELECT username,COALESCE(full_name,''),role,is_active FROM admin_users ORDER BY username`)
+	rows, err := s.db.Query(ctx, `SELECT id,username,COALESCE(full_name,''),role,is_active FROM admin_users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Admin, error) {
 		var admin Admin
-		err := row.Scan(&admin.Username, &admin.FullName, &admin.Role, &admin.IsActive)
+		err := row.Scan(&admin.ID, &admin.Username, &admin.FullName, &admin.Role, &admin.IsActive)
 		return admin, err
 	})
 }
@@ -85,12 +85,14 @@ func (s *Store) TouchAdminLogin(ctx context.Context, id string) error {
 	return err
 }
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, actorType, actorID, ip, userAgent string, ttl time.Duration) (Session, error) {
-	var session Session
-	err := s.db.QueryRow(ctx, `INSERT INTO web_sessions(token_hash,actor_type,actor_id,expires_at,ip_address,user_agent)
-		VALUES($1,$2,$3,NOW()+$4::interval,NULLIF($5,'')::inet,NULLIF($6,'')) RETURNING id,actor_type,actor_id,expires_at`,
-		tokenHash, actorType, actorID, ttl.String(), ip, userAgent).Scan(&session.ID, &session.ActorType, &session.ActorID, &session.ExpiresAt)
-	return session, err
+func (s *Store) CreateUserSession(ctx context.Context, tokenHash []byte, id, ip, userAgent string, ttl time.Duration) error {
+	tag, err := s.db.Exec(ctx, `INSERT INTO web_sessions(token_hash,actor_type,actor_id,expires_at,ip_address,user_agent)
+		SELECT $1,'user',id,NOW()+$5::interval,NULLIF($3,'')::inet,$4 FROM users
+		WHERE id=$2 AND status<>'disabled' FOR SHARE`, tokenHash, id, ip, userAgent, ttl.String())
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return err
 }
 
 func (s *Store) CreateAdminSession(ctx context.Context, tokenHash []byte, id, verifiedHash, ip, userAgent string, ttl time.Duration) error {

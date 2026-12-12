@@ -55,6 +55,9 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 	data := s.basePage(r, "LDAP / Active Directory")
 	if r.Method == nethttp.MethodGet {
 		data.DirectoryDialog = id != "" || r.URL.Query().Get("add") == "1"
+		if r.URL.Query().Get("deleted") == "1" {
+			data.Notice = "LDAP source deleted."
+		}
 	} else {
 		data.DirectoryDialog = r.FormValue("action") != "test"
 	}
@@ -72,6 +75,23 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	if r.Method == nethttp.MethodGet {
 		render(nethttp.StatusOK, "")
+		return
+	}
+	if r.FormValue("action") == "delete" {
+		if current.ID == "" {
+			nethttp.NotFound(w, r)
+			return
+		}
+		err := store.ErrDirectoryChanged
+		if r.FormValue("version") == strconv.FormatInt(current.UpdatedAt.UnixMicro(), 10) {
+			err = s.cfg.Store.DeleteLDAPSource(ctx, current, deletionActor(r))
+		}
+		if errors.Is(err, store.ErrDirectoryHasUsers) {
+			data.DirectoryDialog = false
+			render(nethttp.StatusConflict, "This LDAP source still has registered users. Remove their FortiMFA accounts before deleting the source.")
+			return
+		}
+		s.finishDeletion(w, r, err, "/admin/directory", "LDAP source")
 		return
 	}
 	if r.FormValue("action") == "test" {
