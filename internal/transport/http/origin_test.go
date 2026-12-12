@@ -1,9 +1,26 @@
 package http
 
 import (
+	nethttp "net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestFormPagesPreserveSameOrigin(t *testing.T) {
+	s := &Server{}
+	handler := s.middleware(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		w.WriteHeader(nethttp.StatusOK)
+	}))
+	for _, path := range []string{"/admin/login", "/portal/login", "/admin/users", "/portal/enroll"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(nethttp.MethodGet, "https://mfa.example.com"+path, nil))
+			if got := response.Header().Get("Referrer-Policy"); got != "same-origin" {
+				t.Fatalf("Referrer-Policy = %q, want same-origin", got)
+			}
+		})
+	}
+}
 
 func TestSameOriginPost(t *testing.T) {
 	tests := []struct {
