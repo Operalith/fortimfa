@@ -46,6 +46,10 @@ func (s *Server) portalHome(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	events, _ := s.cfg.Store.ListAuthEvents(r.Context(), a.ID, 20, 0)
 	data.AuthEvents = events
+	data.LogLocation, _ = s.cfg.Store.LogLocation(r.Context())
+	if data.LogLocation == nil {
+		data.LogLocation = time.UTC
+	}
 	s.render(w, 200, "portal", data)
 }
 func (s *Server) portalEnrollStart(w nethttp.ResponseWriter, r *nethttp.Request) {

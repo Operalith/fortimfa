@@ -36,7 +36,7 @@ The proxy hop stays on a private Docker bridge and requires `Message-Authenticat
 
 TOTP, RADIUS, and LDAP bind secrets are encrypted with a version-independent AES-256-GCM envelope supplied by `ENCRYPTION_KEY`. Passwords use Argon2id. Recovery codes and opaque web-session tokens are stored only as SHA-256 hashes; both inputs have at least 80 bits of random entropy. OTP values, primary passwords, recovery plaintext, shared secrets, and encryption keys never enter logs or audit details.
 
-The application trusts `RemoteAddr`, not `X-Forwarded-For`. If a reverse proxy is used, the audit IP is the proxy IP until an explicit trusted-proxy policy is added.
+HTTP audit records use the connection IP by default. A single IP in `X-Forwarded-For` is accepted only from a peer configured in `HTTP_TRUSTED_PROXIES`. RADIUS events store the peer IP separately from the reported user IP.
 
 ## Enrollment state
 

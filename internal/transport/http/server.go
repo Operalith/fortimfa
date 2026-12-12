@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net"
 	nethttp "net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,22 +31,23 @@ import (
 var assets embed.FS
 
 type Config struct {
-	Name       string
-	Env        string
-	Host       string
-	Port       int
-	PublicURL  string
-	Logger     *slog.Logger
-	DB         *pgxpool.Pool
-	Redis      *redis.Client
-	Store      *store.Store
-	Auth       *auth.Service
-	Cipher     *security.Cipher
-	TOTP       *security.TOTP
-	Security   config.SecurityConfig
-	AuthConfig config.AuthConfig
-	Radius     config.RadiusConfig
-	Metrics    *observability.Metrics
+	Name           string
+	Env            string
+	Host           string
+	Port           int
+	PublicURL      string
+	TrustedProxies []netip.Addr
+	Logger         *slog.Logger
+	DB             *pgxpool.Pool
+	Redis          *redis.Client
+	Store          *store.Store
+	Auth           *auth.Service
+	Cipher         *security.Cipher
+	TOTP           *security.TOTP
+	Security       config.SecurityConfig
+	AuthConfig     config.AuthConfig
+	Radius         config.RadiusConfig
+	Metrics        *observability.Metrics
 }
 
 type Server struct {
@@ -57,8 +60,10 @@ type Server struct {
 
 func NewServer(cfg Config) (*Server, error) {
 	templates, err := template.New("pages").Funcs(template.FuncMap{
-		"timefmt": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
-		"eq":      func(a, b string) bool { return a == b },
+		"timefmt": func(location *time.Location, t time.Time) string {
+			return t.In(location).Format("2006-01-02 15:04:05 -07:00")
+		},
+		"eq": func(a, b string) bool { return a == b },
 	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -111,6 +116,7 @@ func (s *Server) registerRoutes(mux *nethttp.ServeMux) {
 
 func (s *Server) middleware(next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), clientIPKey{}, clientIP(r, s.cfg.TrustedProxies)))
 		requestID, _ := security.RandomToken(12)
 		if strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/portal/") {
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -225,15 +231,30 @@ func (s *Server) clearCookie(w nethttp.ResponseWriter, name string) {
 	nethttp.SetCookie(w, &nethttp.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, Secure: s.cfg.Security.CookieSecure, SameSite: nethttp.SameSiteStrictMode, MaxAge: -1})
 }
 
+type clientIPKey struct{}
+
 func remoteIP(r *nethttp.Request) string {
+	ip, _ := r.Context().Value(clientIPKey{}).(string)
+	return ip
+}
+
+func clientIP(r *nethttp.Request, trustedProxies []netip.Addr) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	if net.ParseIP(r.RemoteAddr) != nil {
-		return r.RemoteAddr
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return ""
 	}
-	return ""
+	peer = peer.WithZone("").Unmap()
+	// A trusted edge proxy must overwrite the header with its observed client address.
+	if values := r.Header.Values("X-Forwarded-For"); slices.Contains(trustedProxies, peer) && len(values) == 1 {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(values[0])); err == nil && ip.Zone() == "" && !ip.Unmap().IsUnspecified() {
+			return ip.Unmap().String()
+		}
+	}
+	return peer.String()
 }
 
 type pageData struct {
@@ -263,6 +284,7 @@ type pageData struct {
 	MFA                store.MFACredential
 	AuthEvents         []store.AuthEvent
 	AuditEvents        []store.AuditEvent
+	LogLocation        *time.Location
 	RadiusClients      []store.RadiusClient
 	RadiusClient       store.RadiusClient
 	RadiusDialog       bool

@@ -18,6 +18,7 @@ import (
 type Metadata struct {
 	Source           string
 	SourceIP         string
+	RadiusUserIP     string
 	RadiusClientID   string
 	RequireDirectory bool
 	policy           config.AuthConfig
@@ -128,7 +129,7 @@ func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User,
 	}
 	s.metrics.AuthSuccess.Add(1)
 	latency := int(time.Since(started).Milliseconds())
-	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primaryMethod, method, "success", "authenticated", meta.SourceIP, meta.RadiusClientID, latency)
+	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primaryMethod, method, "success", "authenticated", meta.SourceIP, meta.RadiusClientID, meta.RadiusUserIP, latency)
 	s.logger.Info("authentication completed", "component", "auth", "username", username, "source_ip", meta.SourceIP, "source", meta.Source, "method", method, "result", "success", "latency_ms", latency)
 	return Result{OK: true, Reason: "authenticated", SecondFactor: method, User: user, RADIUSGroups: groups}
 }
@@ -163,7 +164,7 @@ func (s *Service) AuthenticatePrimary(ctx context.Context, username, password st
 		return s.failure(ctx, user, username, "account_unavailable", user.SourceType, meta, started)
 	}
 	s.metrics.AuthSuccess.Add(1)
-	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, user.SourceType, "", "success", "portal_login", meta.SourceIP, "", int(time.Since(started).Milliseconds()))
+	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, user.SourceType, "", "success", "portal_login", meta.SourceIP, "", "", int(time.Since(started).Milliseconds()))
 	return Result{OK: true, Reason: "authenticated", User: user}
 }
 
@@ -192,7 +193,7 @@ func (s *Service) failure(ctx context.Context, user store.User, username, reason
 	}
 	s.metrics.AuthFailure.Add(1)
 	latency := int(time.Since(started).Milliseconds())
-	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primary, "", "failure", reason, meta.SourceIP, meta.RadiusClientID, latency)
+	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primary, "", "failure", reason, meta.SourceIP, meta.RadiusClientID, meta.RadiusUserIP, latency)
 	s.logger.Warn("authentication completed", "component", "auth", "username", username, "source_ip", meta.SourceIP, "source", meta.Source, "result", "failure", "reason", reason, "latency_ms", latency)
 	return Result{OK: false, Reason: reason, User: user}
 }

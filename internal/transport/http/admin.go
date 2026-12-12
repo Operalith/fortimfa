@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
@@ -233,12 +234,38 @@ func auditPageLinks(key, anchor string, authPage, auditPage int64, extra bool) a
 }
 
 func (s *Server) adminAudit(w nethttp.ResponseWriter, r *nethttp.Request) {
-	if r.Method != nethttp.MethodGet {
+	if r.Method != nethttp.MethodGet && r.Method != nethttp.MethodPost {
 		w.WriteHeader(nethttp.StatusMethodNotAllowed)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	data := s.basePage(r, "Audit logs")
+	status := nethttp.StatusOK
+	if r.Method == nethttp.MethodPost {
+		name := strings.TrimSpace(r.FormValue("time_zone"))
+		_, err := time.LoadLocation(name)
+		if err != nil || len(name) == 0 || len(name) > 128 || name == "Local" {
+			status = nethttp.StatusBadRequest
+			data.Error = "Enter an IANA time zone such as Asia/Tehran or UTC."
+		} else {
+			actor := store.AdminAction{ActorID: data.Actor.ID, IP: remoteIP(r)}
+			if err := s.cfg.Store.SetLogTimeZone(r.Context(), name, actor); err != nil {
+				nethttp.Error(w, "Unable to save the log time zone.", nethttp.StatusServiceUnavailable)
+				return
+			}
+			nethttp.Redirect(w, r, "/admin/audit?time_zone_saved=1", nethttp.StatusSeeOther)
+			return
+		}
+	}
+	if r.URL.Query().Get("time_zone_saved") == "1" && status == nethttp.StatusOK {
+		data.Notice = "Log time zone saved."
+	}
+	location, err := s.cfg.Store.LogLocation(r.Context())
+	if err != nil {
+		nethttp.Error(w, "Log time zone unavailable.", nethttp.StatusServiceUnavailable)
+		return
+	}
+	data.LogLocation = location
 	authPage := auditPageNumber(r.URL.Query().Get("auth_page"))
 	auditPage := auditPageNumber(r.URL.Query().Get("audit_page"))
 	audit, err := s.cfg.Store.ListAudit(r.Context(), auditPageSize+1, (auditPage-1)*auditPageSize)
@@ -255,5 +282,5 @@ func (s *Server) adminAudit(w nethttp.ResponseWriter, r *nethttp.Request) {
 	data.AuditNavigation = auditPageLinks("audit_page", "administrative-events", authPage, auditPage, len(audit) > auditPageSize)
 	data.AuthEvents = authEvents[:min(len(authEvents), auditPageSize)]
 	data.AuditEvents = audit[:min(len(audit), auditPageSize)]
-	s.render(w, nethttp.StatusOK, "audit", data)
+	s.render(w, status, "audit", data)
 }

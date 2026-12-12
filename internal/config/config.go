@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -33,9 +34,10 @@ type AppConfig struct {
 
 // HTTPConfig contains HTTP server settings.
 type HTTPConfig struct {
-	Host      string
-	Port      int
-	PublicURL string
+	Host           string
+	Port           int
+	PublicURL      string
+	TrustedProxies []netip.Addr
 }
 
 type SecurityConfig struct {
@@ -95,15 +97,26 @@ type RedisConfig struct {
 
 // Load reads environment variables and validates the result.
 func Load() (Config, error) {
+	var trustedProxies []netip.Addr
+	if raw := strings.TrimSpace(os.Getenv("HTTP_TRUSTED_PROXIES")); raw != "" {
+		for _, value := range strings.Split(raw, ",") {
+			ip, err := netip.ParseAddr(strings.TrimSpace(value))
+			if err != nil || ip.Zone() != "" || ip.Unmap().IsUnspecified() {
+				return Config{}, fmt.Errorf("HTTP_TRUSTED_PROXIES requires comma-separated IP addresses")
+			}
+			trustedProxies = append(trustedProxies, ip.Unmap())
+		}
+	}
 	cfg := Config{
 		App: AppConfig{
 			Name: getEnv("APP_NAME", "fortimfa"),
 			Env:  getEnv("APP_ENV", "development"),
 		},
 		HTTP: HTTPConfig{
-			Host:      getEnv("HTTP_HOST", "0.0.0.0"),
-			Port:      getEnvAsInt("HTTP_PORT", 8080),
-			PublicURL: strings.TrimRight(getEnv("PUBLIC_URL", "http://localhost:8080"), "/"),
+			Host:           getEnv("HTTP_HOST", "0.0.0.0"),
+			Port:           getEnvAsInt("HTTP_PORT", 8080),
+			PublicURL:      strings.TrimRight(getEnv("PUBLIC_URL", "http://localhost:8080"), "/"),
+			TrustedProxies: trustedProxies,
 		},
 		Security: SecurityConfig{
 			EncryptionKey:  getEnv("ENCRYPTION_KEY", ""),

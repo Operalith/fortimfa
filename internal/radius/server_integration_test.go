@@ -120,6 +120,7 @@ func testRADIUS(t *testing.T, challenge bool) {
 		packet := radius.New(radius.CodeAccessRequest, []byte(shared))
 		_ = rfc2865.UserName_SetString(packet, userName)
 		_ = rfc2865.UserPassword_SetString(packet, combined)
+		_ = rfc2865.CallingStationID_SetString(packet, "2001:db8::17")
 		if state != "" {
 			_ = rfc2865.State_SetString(packet, state)
 		}
@@ -192,6 +193,11 @@ func testRADIUS(t *testing.T, challenge bool) {
 	}
 	if got := exchange(username, "wrong,"+code, "", false).Code; got != radius.CodeAccessReject {
 		t.Fatalf("wrong primary request: %s", got)
+	}
+	events, err := repository.ListAuthEvents(ctx, user.ID, 10, 0)
+	if err != nil || len(events) != 3 || events[0].RadiusUserIP != "" ||
+		events[2].RadiusUserIP != "2001:db8::17" || events[2].SourceIP != proxyIP {
+		t.Fatalf("incorrect signed RADIUS Calling-Station-Id attribution: %v", err)
 	}
 }
 

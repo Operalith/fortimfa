@@ -148,16 +148,17 @@ func (s *Store) ListRadiusClients(ctx context.Context) ([]RadiusClient, error) {
 	return clients, rows.Err()
 }
 
-func (s *Store) RecordAuthEvent(ctx context.Context, userID, username, source, primary, second, result, reason, ip, radiusID string, latencyMS int) error {
+func (s *Store) RecordAuthEvent(ctx context.Context, userID, username, source, primary, second, result, reason, ip, radiusID, radiusUserIP string, latencyMS int) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO authentication_events
-		(user_id,username,source,primary_method,second_factor,result,reason,source_ip,radius_client_id,latency_ms)
-		VALUES(NULLIF($1,'')::uuid,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,$7,NULLIF($8,'')::inet,NULLIF($9,'')::uuid,$10)`,
-		userID, username, source, primary, second, result, reason, ip, radiusID, latencyMS)
+		(user_id,username,source,primary_method,second_factor,result,reason,source_ip,radius_client_id,radius_user_ip,latency_ms)
+		VALUES(NULLIF($1,'')::uuid,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,$7,NULLIF($8,'')::inet,NULLIF($9,'')::uuid,NULLIF($10,'')::inet,$11)`,
+		userID, username, source, primary, second, result, reason, ip, radiusID, radiusUserIP, latencyMS)
 	return err
 }
 
 func (s *Store) ListAuthEvents(ctx context.Context, userID string, limit int, offset int64) ([]AuthEvent, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,username,source,COALESCE(second_factor,''),result,reason,COALESCE(host(source_ip),''),latency_ms,created_at
+	rows, err := s.db.Query(ctx, `SELECT id,username,source,COALESCE(second_factor,''),result,reason,
+		COALESCE(host(source_ip),''),COALESCE(host(radius_user_ip),''),latency_ms,created_at
 		FROM authentication_events WHERE ($1='' OR user_id=$1::uuid) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
 		return nil, err
@@ -166,7 +167,8 @@ func (s *Store) ListAuthEvents(ctx context.Context, userID string, limit int, of
 	var events []AuthEvent
 	for rows.Next() {
 		var event AuthEvent
-		if err := rows.Scan(&event.ID, &event.Username, &event.Source, &event.SecondFactor, &event.Result, &event.Reason, &event.SourceIP, &event.LatencyMS, &event.CreatedAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.Username, &event.Source, &event.SecondFactor, &event.Result, &event.Reason,
+			&event.SourceIP, &event.RadiusUserIP, &event.LatencyMS, &event.CreatedAt); err != nil {
 			return nil, err
 		}
 		events = append(events, event)

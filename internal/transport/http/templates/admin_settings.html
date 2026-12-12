@@ -139,19 +139,36 @@
 
 {{define "audit"}}
 {{template "admin-nav" .}}
+{{template "message" .}}
+<section class="panel">
+  <h2>Log time zone</h2>
+  {{if eq .Actor.Role "super_admin"}}
+  <form method="post" action="/admin/audit">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Time zone <input name="time_zone" value="{{.LogLocation}}" maxlength="128" list="log-time-zones" required></label>
+    <datalist id="log-time-zones"><option value="UTC"><option value="Asia/Tehran"></datalist>
+    <button type="submit">Save time zone</button>
+  </form>
+  {{else}}<p>{{.LogLocation}}</p>{{end}}
+</section>
 <section class="panel" id="authentication-events">
   <h2>Authentication events</h2>
   <div class="table-wrap">
     <table>
-      <thead><tr><th scope="col">Time</th><th scope="col">User</th><th scope="col">Source</th><th scope="col">Factor</th><th scope="col">Result</th><th scope="col">Reason</th><th scope="col">IP</th></tr></thead>
+      <thead><tr><th scope="col">Time</th><th scope="col">User</th><th scope="col">Source</th><th scope="col">Factor</th><th scope="col">Result</th><th scope="col">Reason</th><th scope="col">Client IP</th><th scope="col">RADIUS peer IP</th></tr></thead>
       <tbody>
         {{range .AuthEvents}}
         <tr>
-          <td>{{timefmt .CreatedAt}}</td><td>{{.Username}}</td><td>{{.Source}}</td><td>{{.SecondFactor}}</td>
+          <td>{{timefmt $.LogLocation .CreatedAt}}</td><td>{{.Username}}</td><td>{{.Source}}</td><td>{{.SecondFactor}}</td>
           <td><span class="tag {{if eq .Result "success"}}ok{{else}}warn{{end}}">{{.Result}}</span></td>
-          <td>{{.Reason}}</td><td>{{.SourceIP}}</td>
+          <td>{{.Reason}}</td>
+          {{if eq .Source "radius"}}
+          <td>{{if .RadiusUserIP}}{{.RadiusUserIP}}{{else}}—{{end}}</td><td>{{.SourceIP}}</td>
+          {{else}}
+          <td>{{.SourceIP}}</td><td>—</td>
+          {{end}}
         </tr>
-        {{else}}<tr><td colspan="7" class="empty">No authentication events on this page.</td></tr>{{end}}
+        {{else}}<tr><td colspan="8" class="empty">No authentication events on this page.</td></tr>{{end}}
       </tbody>
     </table>
   </div>
@@ -165,7 +182,7 @@
       <tbody>
         {{range .AuditEvents}}
         <tr>
-          <td>{{timefmt .CreatedAt}}</td><td>{{.ActorType}}</td><td>{{.Action}}</td><td>{{.TargetType}}</td>
+          <td>{{timefmt $.LogLocation .CreatedAt}}</td><td>{{.ActorType}}</td><td>{{.Action}}</td><td>{{.TargetType}}</td>
           <td>{{.Result}}</td><td>{{.IPAddress}}</td>
         </tr>
         {{else}}<tr><td colspan="6" class="empty">No audit entries on this page.</td></tr>{{end}}

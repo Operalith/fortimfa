@@ -19,7 +19,7 @@ Primary threats considered are credential brute force, OTP replay, enrollment hi
 - Web: random 256-bit opaque sessions stored as hashes, `HttpOnly`, `SameSite=Strict`, HTTPS and `Secure` cookies required in production, per-session HMAC CSRF tokens, Origin checks, 1 MiB request limits, private no-store responses, HSTS in production, CSP, frame denial, MIME sniffing prevention, and HTML auto-escaping.
 - Database: all runtime values use parameterized pgx queries. UUID/internet-address casts happen only after binding.
 - Logging: structured logs contain result metadata, username, source IP, source, method, and latency. Passwords, OTPs, TOTP URIs/secrets, recovery codes, RADIUS secrets, LDAP bind passwords, keys, cookies, and request bodies are excluded.
-- Proxy headers: `X-Forwarded-For` and similar headers are ignored, preventing untrusted clients from forging audit IPs.
+- Proxy headers: only peers listed by exact IP in `HTTP_TRUSTED_PROXIES` can set the HTTP client IP using a single `X-Forwarded-For` address. Each trusted proxy must overwrite the header. RADIUS user IP logging accepts a single IP-valued `Calling-Station-Id` only from a request with a verified Message-Authenticator.
 
 ## Deployment assumptions
 

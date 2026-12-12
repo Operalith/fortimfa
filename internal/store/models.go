@@ -77,6 +77,7 @@ type AuthEvent struct {
 	Result       string
 	Reason       string
 	SourceIP     string
+	RadiusUserIP string
 	LatencyMS    int
 	CreatedAt    time.Time
 }

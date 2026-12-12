@@ -9,6 +9,7 @@ import (
 	"log"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -92,11 +93,21 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 		return
 	}
 	username := rfc2865.UserName_GetString(request.Packet)
+	radiusUserIP := ""
+	// validRequest already verified the MAC. Unsigned packets cannot assert a user IP.
+	if _, signed := request.Lookup(rfc2869.MessageAuthenticator_Type); signed {
+		values, err := rfc2865.CallingStationID_GetStrings(request.Packet)
+		if err == nil && len(values) == 1 {
+			if address, err := netip.ParseAddr(values[0]); err == nil && address.Zone() == "" && !address.Unmap().IsUnspecified() {
+				radiusUserIP = address.Unmap().String()
+			}
+		}
+	}
 	response := request.Response(radius.CodeAccessReject)
 	var groups []string
 	if policy.PilotUsername == "" || strings.EqualFold(strings.TrimSpace(username), policy.PilotUsername) {
 		credential := rfc2865.UserPassword_GetString(request.Packet)
-		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusClientID: client.ID, RequireDirectory: policy.RequireDirectory}
+		meta := auth.Metadata{Source: "radius", SourceIP: ip, RadiusUserIP: radiusUserIP, RadiusClientID: client.ID, RequireDirectory: policy.RequireDirectory}
 		if policy.Challenge {
 			groups = s.challenge(request, response, username, credential, meta)
 		} else if _, hasState := request.Lookup(rfc2865.State_Type); !hasState {

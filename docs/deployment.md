@@ -46,6 +46,10 @@ All roles can change their own password. In **Authentication policy**, a super a
 
 In **RADIUS / FortiGate**, **Edit RADIUS policy** controls whether the listener accepts requests, the password and OTP flow, Message-Authenticator, directory-only authentication, and the optional pilot username. Saved changes apply to the next RADIUS request. Provision the UDP listener with `RADIUS_ENABLED=true` and publish its port in the deployment first. The client list and policy edits take effect without restarting the listener.
 
+In **Audit logs**, a super administrator can set **Log time zone** to an IANA name such as `Asia/Tehran`. Audit logs and the portal's security events use the saved zone immediately, including historical timestamps. PostgreSQL retains absolute timestamps and TOTP continues to use the server clock.
+
+To record browser IPs behind a reverse proxy, set `HTTP_TRUSTED_PROXIES` to the exact, reserved proxy IP addresses as seen by FortiMFA. Configure the proxy to overwrite `X-Forwarded-For` with its observed client IP, for example `proxy_set_header X-Forwarded-For $remote_addr;` in Nginx. RADIUS logs show the peer IP and, when FortiGate sends a signed IP-valued `Calling-Station-Id`, the reported user IP.
+
 ## Provision AD pilot users
 
 1. Sign in as a super administrator and open **LDAP**. Select an existing source or add a new one. Use the server hostname from the TLS certificate, the AD search base, and a read-only service account. Choose **LDAP with StartTLS** (default TCP 389) or **LDAPS** (default TCP 636). Paste a verified CA certificate if the server is outside the system trust store.

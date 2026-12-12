@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"html"
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -94,7 +96,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	metrics := &observability.Metrics{}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	authService := auth.New(repository, redisClient, cipher, manager, authCfg, logger, metrics)
-	server, err := httptransport.NewServer(httptransport.Config{Name: "test", Env: "test", Host: "127.0.0.1", Port: 8080, Logger: logger, DB: pool, Redis: redisClient, Store: repository, Auth: authService, Cipher: cipher, TOTP: manager, Security: config.SecurityConfig{SessionHMACKey: hmacKey, SessionTTL: time.Hour}, AuthConfig: authCfg, Radius: config.RadiusConfig{Address: ":1812", PasswordDelimiter: ","}, Metrics: metrics})
+	server, err := httptransport.NewServer(httptransport.Config{Name: "test", Env: "test", Host: "127.0.0.1", Port: 8080, TrustedProxies: []netip.Addr{netip.MustParseAddr("192.0.2.10")}, Logger: logger, DB: pool, Redis: redisClient, Store: repository, Auth: authService, Cipher: cipher, TOTP: manager, Security: config.SecurityConfig{SessionHMACKey: hmacKey, SessionTTL: time.Hour}, AuthConfig: authCfg, Radius: config.RadiusConfig{Address: ":1812", PasswordDelimiter: ","}, Metrics: metrics})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +597,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		if err != nil || linked.SourceID == nil || *linked.SourceID != sourceID {
 			t.Fatalf("blocked deletion changed the account source: %v", err)
 		}
-		if err := repository.RecordAuthEvent(ctx, linked.ID, linked.Username, "radius", "active_directory", "totp", "success", "synthetic_delete_test", "", client.ID, 0); err != nil {
+		if err := repository.RecordAuthEvent(ctx, linked.ID, linked.Username, "radius", "active_directory", "totp", "success", "synthetic_delete_test", "", client.ID, "", 0); err != nil {
 			t.Fatal(err)
 		}
 		token := []byte("synthetic user session")
@@ -754,6 +756,36 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 		saved, err := repository.RadiusPolicy(ctx, config.RadiusConfig{})
 		if err != nil || saved.AcceptRequests || !saved.Challenge || !saved.RequireDirectory || saved.PilotUsername != first {
 			t.Fatalf("RADIUS policy did not persist: %+v, %v", saved, err)
+		}
+	})
+
+	t.Run("audit time zone and trusted proxy", func(t *testing.T) {
+		save := func(zone, peer string) *httptest.ResponseRecorder {
+			form := url.Values{"_csrf": {csrfMatch[1]}, "time_zone": {zone}}
+			request := httptest.NewRequest("POST", "http://example.test/admin/audit", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			request.Header.Set("X-Forwarded-For", "2001:db8::17")
+			request.RemoteAddr = peer
+			request.AddCookie(cookie)
+			response := httptest.NewRecorder()
+			server.Handler().ServeHTTP(response, request)
+			return response
+		}
+		if response := save("Local", "192.0.2.10:42000"); response.Code != 400 {
+			t.Fatalf("invalid time zone status=%d", response.Code)
+		}
+		if response := save("UTC", "192.0.2.11:42000"); response.Code != 303 {
+			t.Fatalf("direct time zone update status=%d", response.Code)
+		}
+		if response := save("Asia/Tehran", "192.0.2.10:42000"); response.Code != 303 {
+			t.Fatalf("proxied time zone update status=%d", response.Code)
+		}
+		response := get("/admin/audit", "")
+		body := html.UnescapeString(response.Body.String())
+		if response.Code != 200 || !strings.Contains(body, "+03:30") || !strings.Contains(body, `value="Asia/Tehran"`) ||
+			!strings.Contains(body, "<td>2001:db8::17</td>") || !strings.Contains(body, "<td>192.0.2.11</td>") ||
+			strings.Contains(body, "<td>192.0.2.10</td>") {
+			t.Fatalf("audit time zone or client attribution incorrect, status=%d", response.Code)
 		}
 	})
 
