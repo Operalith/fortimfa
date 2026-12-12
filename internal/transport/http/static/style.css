@@ -186,31 +186,63 @@ td small:empty { display: none; }
 tbody tr:hover { background: #f7fafb; }
 .empty { padding: 26px; text-align: center; color: var(--muted); }
 
-.auth-shell { display: grid; place-items: center; min-height: 100dvh; padding: 24px; }
+.app-footer { display: flex; justify-content: flex-end; padding-top: 20px; border-top: 1px solid var(--border); }
+.github-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: .5em;
+  padding: 5px 9px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: .75rem;
+  text-decoration: none;
+}
+.github-badge:hover { color: var(--brand); }
+.github-badge strong { font-weight: 720; }
+.auth-shell {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+  background: radial-gradient(ellipse at 18% 20%, #d9eae8 0%, transparent 58%), #edf2f6;
+}
 .auth-frame {
   display: grid;
-  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
-  width: min(850px, 100%);
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr);
+  width: min(900px, 100%);
+  border: 1px solid #fff;
+  border-radius: 22px;
   background: var(--surface);
-  box-shadow: 0 20px 55px #14223717;
+  box-shadow: 0 24px 70px #112c452f;
   overflow: hidden;
 }
 .auth-brand {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   align-items: flex-start;
-  gap: 32px;
-  padding: clamp(24px, 4vw, 42px);
-  background: linear-gradient(155deg, #16263e 44%, #174845 100%);
+  justify-content: center;
+  gap: 12px;
+  padding: clamp(24px, 5vw, 52px);
+  color: #e6f4f2;
+  background:
+    repeating-radial-gradient(circle at 100% 100%, transparent 0 36px, #90e2d222 37px 38px),
+    radial-gradient(ellipse at bottom right, #156e66, #10243a 75%);
 }
-.auth-brand p { color: #d0e7e6; font-size: 1.1rem; font-weight: 580; }
-.auth-card { min-width: 0; padding: clamp(24px, 4.5vw, 46px); }
+.auth-brand .brand { display: grid; gap: 22px; font-size: clamp(2.1rem, 4vw, 2.85rem); line-height: 1; }
+.auth-brand .brand-mark { width: 52px; border-radius: 15px; font-size: 1.65rem; }
+.auth-brand p { color: #c9e6e3; font-size: .95rem; }
+.auth-brand .github-badge { margin-top: 20px; color: #e1efef; border-color: #b7d9d4; background: #10243a; }
+.auth-brand .github-badge:hover { color: #fff; background: #24495b; }
+.auth-brand a:focus-visible { outline-color: #a4ead2; }
+.auth-card { min-width: 0; align-self: center; padding: clamp(26px, 5vw, 55px); }
 .auth-card h1 { margin-bottom: 10px; }
-.auth-card form { margin-top: 22px; }
-.auth-link { margin-top: 19px; padding-top: 16px; border-top: 1px solid var(--line); font-size: .86rem; }
+.auth-card form { margin-top: 25px; gap: 15px; }
+.auth-card input, .auth-card button { min-height: 46px; }
+.auth-card button[type="submit"] { width: 100%; margin-top: 4px; }
+.auth-link { margin-top: 23px; padding-top: 17px; border-top: 1px solid var(--line); font-size: .88rem; }
+.auth-link a { font-weight: 620; }
 .password-field { display: flex; align-items: stretch; gap: 7px; }
 .password-field input { flex: 1; min-width: 0; }
 .password-toggle { flex: 0 0 44px; padding: 0; border-color: var(--border); color: var(--brand); background: var(--brand-soft); }
@@ -272,8 +304,10 @@ ol { color: var(--muted); }
   .settings-grid, .enroll-grid, .directory-search { grid-template-columns: 1fr; }
   .panel, .hero-card { padding: 16px; }
   .auth-frame { grid-template-columns: 1fr; max-width: 520px; }
-  .auth-brand { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
-  .auth-brand p { font-size: .88rem; }
+  .auth-brand { gap: 8px; }
+  .auth-brand .brand { display: inline-flex; gap: 10px; font-size: 1.5rem; }
+  .auth-brand .brand-mark { width: 34px; border-radius: 9px; font-size: 1.15rem; }
+  .auth-brand .github-badge { margin-top: 4px; }
 }
 @media (max-width: 455px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

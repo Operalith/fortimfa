@@ -2,14 +2,14 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Operalith/fortimfa/internal/config"
 	"github.com/Operalith/fortimfa/internal/observability"
+	"github.com/Operalith/fortimfa/internal/platform/cache"
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
 	"github.com/redis/go-redis/v9"
@@ -65,15 +65,15 @@ func (s *Service) Authenticate(ctx context.Context, username, primaryPassword, s
 }
 
 func (s *Service) verifyRADIUSPrimary(ctx context.Context, username, password string, meta Metadata, started time.Time) Result {
-	if username == "" || password == "" {
+	if !validPrimaryInput(username, password) {
 		return s.failure(ctx, store.User{}, username, "missing_credentials", "", meta, started)
 	}
-	if !s.withinRateLimit(ctx, username, meta) {
-		return s.failure(ctx, store.User{}, username, "rate_limited", "", meta, started)
+	if reason := s.loginLimit(ctx, username, meta, "primary"); reason != "" {
+		return Result{Reason: reason}
 	}
 	user, err := s.store.UserByUsername(ctx, username)
 	if err != nil {
-		_ = security.VerifyPassword(s.dummyPasswordHash, password)
+		_ = security.VerifyPasswordContext(ctx, s.dummyPasswordHash, password)
 		return s.failure(ctx, store.User{}, username, "invalid_credentials", "", meta, started)
 	}
 	if user.Status == "disabled" {
@@ -86,8 +86,8 @@ func (s *Service) verifyRADIUSPrimary(ctx context.Context, username, password st
 		return s.failure(ctx, store.User{}, username, "directory_required", "", meta, started)
 	}
 	primaryMethod := user.SourceType
-	if !s.verifyPrimary(ctx, user, password) {
-		return s.failure(ctx, user, username, "invalid_credentials", primaryMethod, meta, started)
+	if reason := s.verifyPrimary(ctx, user, password); reason != "" {
+		return s.failure(ctx, user, username, reason, primaryMethod, meta, started)
 	}
 	return Result{OK: true, User: user}
 }
@@ -106,7 +106,7 @@ func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User,
 	totp := s.totp.WithPolicy(meta.policy.TOTPIssuer, meta.policy.TOTPSkew)
 	step, valid := totp.Verify(mfa.SecretCiphertext, secondFactor, time.Now())
 	if valid {
-		consumed, err := s.store.ConsumeTOTPStep(ctx, user.ID, step)
+		consumed, err := s.store.ConsumeTOTPStep(ctx, user.ID, mfa.SecretCiphertext, step)
 		if err != nil || !consumed {
 			return s.failure(ctx, user, username, "otp_replay", primaryMethod, meta, started)
 		}
@@ -123,7 +123,9 @@ func (s *Service) authenticateSecondFactor(ctx context.Context, user store.User,
 		s.logger.Warn("RADIUS group lookup failed", "username", username, "error", err.Error())
 		return s.failure(ctx, user, username, "radius_group_lookup_failed", primaryMethod, meta, started)
 	}
-	_ = s.store.RecordAuthSuccess(ctx, user.ID)
+	if err := s.store.RecordAuthSuccess(ctx, user.ID); err != nil {
+		return s.failure(ctx, user, username, "account_unavailable", primaryMethod, meta, started)
+	}
 	s.metrics.AuthSuccess.Add(1)
 	latency := int(time.Since(started).Milliseconds())
 	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, primaryMethod, method, "success", "authenticated", meta.SourceIP, meta.RadiusClientID, latency)
@@ -137,41 +139,51 @@ func (s *Service) AuthenticatePrimary(ctx context.Context, username, password st
 	started := time.Now()
 	s.metrics.AuthAttempts.Add(1)
 	username = strings.TrimSpace(strings.ToLower(username))
+	if !validPrimaryInput(username, password) {
+		return Result{Reason: "invalid_credentials"}
+	}
 	if !s.loadPolicy(ctx, &meta) {
 		return s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
 	}
-	if username == "" || password == "" || !s.withinRateLimit(ctx, username, meta) {
-		return s.failure(ctx, store.User{}, username, "invalid_credentials", "", meta, started)
+	if reason := s.loginLimit(ctx, username, meta, "primary"); reason != "" {
+		return Result{Reason: reason}
 	}
 	user, err := s.store.UserByUsername(ctx, username)
 	if err != nil {
-		_ = security.VerifyPassword(s.dummyPasswordHash, password)
+		_ = security.VerifyPasswordContext(ctx, s.dummyPasswordHash, password)
 		return s.failure(ctx, store.User{}, username, "invalid_credentials", "", meta, started)
 	}
-	if user.Status == "disabled" || (user.Status == "locked" && (user.LockedUntil == nil || user.LockedUntil.After(time.Now()))) || !s.verifyPrimary(ctx, user, password) {
-		if err != nil {
-			user = store.User{}
-		}
-		return s.failure(ctx, user, username, "invalid_credentials", user.SourceType, meta, started)
+	if user.Status == "disabled" || (user.Status == "locked" && (user.LockedUntil == nil || user.LockedUntil.After(time.Now()))) {
+		return s.failure(ctx, user, username, "account_unavailable", user.SourceType, meta, started)
 	}
-	_ = s.store.RecordAuthSuccess(ctx, user.ID)
+	if reason := s.verifyPrimary(ctx, user, password); reason != "" {
+		return s.failure(ctx, user, username, reason, user.SourceType, meta, started)
+	}
+	if err := s.store.RecordPortalLogin(ctx, user.ID); err != nil {
+		return s.failure(ctx, user, username, "account_unavailable", user.SourceType, meta, started)
+	}
 	s.metrics.AuthSuccess.Add(1)
 	_ = s.store.RecordAuthEvent(ctx, user.ID, username, meta.Source, user.SourceType, "", "success", "portal_login", meta.SourceIP, "", int(time.Since(started).Milliseconds()))
 	return Result{OK: true, Reason: "authenticated", User: user}
 }
 
-func (s *Service) verifyPrimary(ctx context.Context, user store.User, password string) bool {
+func (s *Service) verifyPrimary(ctx context.Context, user store.User, password string) string {
 	if user.SourceID == nil || user.SourceType == "local" {
-		return user.PasswordHash != nil && security.VerifyPassword(*user.PasswordHash, password)
+		if user.PasswordHash != nil && security.VerifyPasswordContext(ctx, *user.PasswordHash, password) {
+			return ""
+		}
+		return "invalid_credentials"
 	}
 	source, err := s.store.DirectorySourceByID(ctx, *user.SourceID)
-	return err == nil && s.authenticateLDAP(ctx, source, user.Username, password)
+	if err != nil {
+		return "directory_unavailable"
+	}
+	return s.authenticateLDAP(ctx, source, user.Username, password)
 }
 
 func (s *Service) failure(ctx context.Context, user store.User, username, reason, primary string, meta Metadata, started time.Time) Result {
 	locked := false
-	if user.ID != "" && reason != "account_locked" && reason != "account_unavailable" && reason != "rate_limited" &&
-		reason != "radius_group_lookup_failed" {
+	if user.ID != "" && (reason == "invalid_credentials" || reason == "invalid_second_factor") {
 		locked, _ = s.store.RecordAuthFailure(ctx, user.ID, meta.policy.MaxFailedAttempts, meta.policy.LockoutDuration)
 	}
 	if locked {
@@ -194,14 +206,28 @@ func (s *Service) loadPolicy(ctx context.Context, meta *Metadata) bool {
 	return true
 }
 
-func (s *Service) withinRateLimit(ctx context.Context, username string, meta Metadata) bool {
-	keyHash := sha256.Sum256([]byte(username + "\x00" + meta.SourceIP + "\x00" + meta.Source))
-	key := "fortimfa:rate:" + hex.EncodeToString(keyHash[:])
-	pipe := s.redis.TxPipeline()
-	count := pipe.Incr(ctx, key)
-	pipe.Expire(ctx, key, time.Minute)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return false
+func (s *Service) loginLimit(ctx context.Context, username string, meta Metadata, phase string) string {
+	sourceLimit := 300
+	if meta.Source == "radius" {
+		sourceLimit = 1200
 	}
-	return count.Val() <= int64(meta.policy.RateLimitPerMinute)
+	allowed, err := cache.AllowLogin(ctx, s.redis, meta.Source+":"+phase, meta.SourceIP, username, sourceLimit, meta.policy.RateLimitPerMinute)
+	if err != nil {
+		s.metrics.AuthFailure.Add(1)
+		return "rate_limit_unavailable"
+	}
+	if !allowed {
+		s.metrics.AuthFailure.Add(1)
+		return "rate_limited"
+	}
+	return ""
+}
+
+func validPrimaryInput(username, password string) bool {
+	return username != "" && validUsername(username) && password != "" &&
+		len(password) <= 8192 && !strings.ContainsRune(password, '\x00')
+}
+
+func validUsername(username string) bool {
+	return utf8.ValidString(username) && utf8.RuneCountInString(username) <= 150 && !strings.ContainsRune(username, '\x00')
 }

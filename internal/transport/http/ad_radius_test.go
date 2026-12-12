@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 )
 
 func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Cipher, service *auth.Service,
-	logger *slog.Logger, metrics *observability.Metrics, itUser, staffUser string) {
+	logger *slog.Logger, metrics *observability.Metrics, itUser, staffUser string, loadUsers []string) {
 	t.Helper()
 	ctx := context.Background()
 	const secret = "JBSWY3DPEHPK3PXP"
@@ -31,7 +32,7 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, username := range []string{itUser, staffUser} {
+	for _, username := range append([]string{itUser, staffUser}, loadUsers...) {
 		user, err := repository.UserByUsername(ctx, username)
 		if err != nil {
 			t.Fatal(err)
@@ -39,7 +40,7 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		if err := repository.BeginEnrollment(ctx, user.ID, ciphertext, "Test"); err != nil {
 			t.Fatal(err)
 		}
-		if err := repository.ActivateEnrollment(ctx, user.ID, 0, nil); err != nil {
+		if err := repository.ActivateEnrollment(ctx, user.ID, ciphertext, 0, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,7 +66,7 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		_ = server.Shutdown(shutdown)
 		<-done
 	}()
-	exchange := func(username, credential, state string) *radius.Packet {
+	exchange := func(t *testing.T, username, credential, state string) *radius.Packet {
 		t.Helper()
 		packet := radius.New(radius.CodeAccessRequest, []byte(shared))
 		_ = rfc2865.UserName_SetString(packet, username)
@@ -90,15 +91,15 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		return reply
 	}
 
-	bad := exchange(itUser, testADUserPassword, "")
-	bad = exchange(itUser, "invalid-code", rfc2865.State_GetString(bad))
+	bad := exchange(t, itUser, testADUserPassword, "")
+	bad = exchange(t, itUser, "invalid-code", rfc2865.State_GetString(bad))
 	if bad.Code != radius.CodeAccessReject || len(readFortinetGroups(t, bad)) != 0 {
 		t.Fatal("invalid MFA must not grant RADIUS group access")
 	}
 	for username, want := range map[string][]string{
 		itUser: {"Forti-IT", "Forti-Staff"}, staffUser: {"Forti-Staff"},
 	} {
-		reply := exchange(username, testADUserPassword, "")
+		reply := exchange(t, username, testADUserPassword, "")
 		state := rfc2865.State_GetString(reply)
 		if reply.Code != radius.CodeAccessChallenge || state == "" || len(readFortinetGroups(t, reply)) != 0 {
 			t.Fatalf("unexpected pre-MFA RADIUS response: %s", reply.Code)
@@ -107,13 +108,46 @@ func testMappedRADIUS(t *testing.T, repository *store.Store, cipher *security.Ci
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply = exchange(username, code, state)
+		reply = exchange(t, username, code, state)
 		got := readFortinetGroups(t, reply)
 		slices.Sort(got)
 		if reply.Code != radius.CodeAccessAccept || !slices.Equal(got, want) {
 			t.Fatalf("mapped RADIUS response %s with groups %v, want %v", reply.Code, got, want)
 		}
 	}
+	t.Run("50 simultaneous RADIUS challenge flows", func(t *testing.T) {
+		elapsed := make([]time.Duration, len(loadUsers))
+		t.Run("concurrent", func(t *testing.T) {
+			for i, username := range loadUsers {
+				t.Run(strconv.Itoa(i), func(t *testing.T) {
+					t.Parallel()
+					started := time.Now()
+					challenge := exchange(t, username, testADUserPassword, "")
+					state := rfc2865.State_GetString(challenge)
+					if challenge.Code != radius.CodeAccessChallenge || state == "" {
+						t.Fatalf("expected challenge, got %s", challenge.Code)
+					}
+					code, err := totp.GenerateCode(secret, time.Now())
+					if err != nil {
+						t.Fatal(err)
+					}
+					reply := exchange(t, username, code, state)
+					if reply.Code != radius.CodeAccessAccept || !slices.Equal(readFortinetGroups(t, reply), []string{"Forti-Staff"}) {
+						t.Fatalf("expected access with the mapped group, got %s", reply.Code)
+					}
+					elapsed[i] = time.Since(started)
+				})
+			}
+		})
+		reportLatency(t, "RADIUS", elapsed)
+	})
+}
+
+func reportLatency(t *testing.T, flow string, elapsed []time.Duration) {
+	t.Helper()
+	slices.Sort(elapsed)
+	p95 := elapsed[(95*len(elapsed)+99)/100-1]
+	t.Logf("%s, %d simultaneous users, p95 %s, max %s", flow, len(elapsed), p95.Round(time.Millisecond), elapsed[len(elapsed)-1].Round(time.Millisecond))
 }
 
 func readFortinetGroups(t *testing.T, packet *radius.Packet) []string {

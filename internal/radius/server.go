@@ -5,11 +5,12 @@ import (
 	"crypto/hmac"
 	"crypto/md5"
 	"errors"
+	"io"
 	"log"
 	"log/slog"
 	"net"
-	"os"
 	"strings"
+	"time"
 
 	"github.com/Operalith/fortimfa/internal/auth"
 	"github.com/Operalith/fortimfa/internal/config"
@@ -22,18 +23,22 @@ import (
 )
 
 type Server struct {
-	packet  *radius.PacketServer
-	store   *store.Store
-	cipher  *security.Cipher
-	auth    *auth.Service
-	logger  *slog.Logger
-	config  config.RadiusConfig
-	metrics *observability.Metrics
+	packet   *radius.PacketServer
+	store    *store.Store
+	cipher   *security.Cipher
+	auth     *auth.Service
+	logger   *slog.Logger
+	config   config.RadiusConfig
+	metrics  *observability.Metrics
+	lookups  chan struct{}
+	requests chan struct{}
 }
 
 func New(cfg config.RadiusConfig, repository *store.Store, cipher *security.Cipher, authService *auth.Service, logger *slog.Logger, metrics *observability.Metrics) *Server {
-	s := &Server{store: repository, cipher: cipher, auth: authService, logger: logger, config: cfg, metrics: metrics}
-	s.packet = &radius.PacketServer{Addr: cfg.Address, SecretSource: s, Handler: s, ErrorLog: log.New(os.Stderr, "radius: ", log.LstdFlags)}
+	s := &Server{store: repository, cipher: cipher, auth: authService, logger: logger, config: cfg, metrics: metrics,
+		lookups: make(chan struct{}, 128), requests: make(chan struct{}, 128)}
+	// Malformed and unrecognized UDP packets are counted or discarded without per-packet library logs.
+	s.packet = &radius.PacketServer{Addr: cfg.Address, SecretSource: s, Handler: s, ErrorLog: log.New(io.Discard, "", 0)}
 	return s
 }
 
@@ -42,6 +47,14 @@ func (s *Server) Serve(conn net.PacketConn) error    { return s.packet.Serve(con
 func (s *Server) Shutdown(ctx context.Context) error { return s.packet.Shutdown(ctx) }
 
 func (s *Server) RADIUSSecret(ctx context.Context, remoteAddr net.Addr) ([]byte, error) {
+	select {
+	case s.lookups <- struct{}{}:
+		defer func() { <-s.lookups }()
+	default:
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	ip := addressIP(remoteAddr)
 	client, err := s.store.RadiusClientByIP(ctx, ip)
 	if err != nil || client.SharedSecretCiphertext == "" {
@@ -60,6 +73,15 @@ func (s *Server) ServeRADIUS(w radius.ResponseWriter, request *radius.Request) {
 	if request.Code != radius.CodeAccessRequest || !s.validRequest(request.Packet) {
 		return
 	}
+	select {
+	case s.requests <- struct{}{}:
+		defer func() { <-s.requests }()
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(request.Context(), 8*time.Second)
+	defer cancel()
+	request = request.WithContext(ctx)
 	ip := addressIP(request.RemoteAddr)
 	client, err := s.store.RadiusClientByIP(request.Context(), ip)
 	if err != nil {

@@ -70,7 +70,7 @@ There is no default password. The bootstrap CLI reads the first admin password f
 5. Store the ten recovery codes. They are shown only once.
 6. For the EAP gateway, add the gateway's internal IP and upstream shared secret under **RADIUS / FortiGate** or use the deployment command below.
 
-An enrollment started for an already-active user does not replace the active secret until a valid code confirms the new one.
+If an authenticator is lost, an administrator must reset the user's MFA before the user can enroll again. Regenerating recovery codes requires a fresh code from the active authenticator.
 
 ## IPsec target and current RADIUS flow
 

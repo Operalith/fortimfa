@@ -1,11 +1,14 @@
 package http
 
 import (
+	"errors"
 	nethttp "net/http"
 	"net/url"
 	"time"
 
+	"github.com/Operalith/fortimfa/internal/platform/cache"
 	"github.com/Operalith/fortimfa/internal/security"
+	"github.com/Operalith/fortimfa/internal/store"
 )
 
 func (s *Server) portalRoutes(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -37,12 +40,6 @@ func (s *Server) portalHome(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	a := actorFrom(r)
 	data := s.basePage(r, "My MFA")
-	user, err := s.cfg.Store.UserByID(r.Context(), a.ID)
-	if err != nil {
-		nethttp.Error(w, "user unavailable", 500)
-		return
-	}
-	data.User = user
 	mfa, err := s.cfg.Store.MFA(r.Context(), a.ID)
 	if err == nil {
 		data.MFA = mfa
@@ -68,6 +65,10 @@ func (s *Server) portalEnrollStart(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 	if err := s.cfg.Store.BeginEnrollment(r.Context(), a.ID, enrollment.SecretCiphertext, policy.TOTPIssuer); err != nil {
+		if errors.Is(err, store.ErrMFAAlreadyActive) {
+			nethttp.Redirect(w, r, "/portal/", nethttp.StatusSeeOther)
+			return
+		}
 		nethttp.Error(w, "unable to save enrollment", 500)
 		return
 	}
@@ -81,7 +82,7 @@ func (s *Server) portalEnroll(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	a := actorFrom(r)
 	mfa, err := s.cfg.Store.MFA(r.Context(), a.ID)
-	if err != nil || mfa.PendingSecretCiphertext == "" {
+	if err != nil || mfa.Status != "pending" || mfa.PendingSecretCiphertext == "" {
 		nethttp.Redirect(w, r, "/portal/", 303)
 		return
 	}
@@ -102,7 +103,7 @@ func (s *Server) portalQR(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	a := actorFrom(r)
 	mfa, err := s.cfg.Store.MFA(r.Context(), a.ID)
-	if err != nil || mfa.PendingSecretCiphertext == "" {
+	if err != nil || mfa.Status != "pending" || mfa.PendingSecretCiphertext == "" {
 		nethttp.NotFound(w, r)
 		return
 	}
@@ -127,7 +128,7 @@ func (s *Server) portalConfirm(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	a := actorFrom(r)
 	mfa, err := s.cfg.Store.MFA(r.Context(), a.ID)
-	if err != nil || mfa.PendingSecretCiphertext == "" {
+	if err != nil || mfa.Status != "pending" || mfa.PendingSecretCiphertext == "" {
 		nethttp.Error(w, "no pending enrollment", 400)
 		return
 	}
@@ -152,7 +153,11 @@ func (s *Server) portalConfirm(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "unable to generate recovery codes", 500)
 		return
 	}
-	if err := s.cfg.Store.ActivateEnrollment(r.Context(), a.ID, confirmedStep, hashes); err != nil {
+	if err := s.cfg.Store.ActivateEnrollment(r.Context(), a.ID, mfa.PendingSecretCiphertext, confirmedStep, hashes); err != nil {
+		if errors.Is(err, store.ErrEnrollmentChanged) {
+			nethttp.Redirect(w, r, "/portal/enroll", nethttp.StatusSeeOther)
+			return
+		}
 		nethttp.Error(w, "unable to activate MFA", 500)
 		return
 	}
@@ -167,6 +172,16 @@ func (s *Server) portalRegenerate(w nethttp.ResponseWriter, r *nethttp.Request) 
 		return
 	}
 	a := actorFrom(r)
+	allowed, err := cache.AllowLogin(r.Context(), s.cfg.Redis, "portal:recovery", a.ID, a.Username, 5, 5)
+	if err != nil {
+		nethttp.Error(w, "Recovery code changes are temporarily unavailable.", nethttp.StatusServiceUnavailable)
+		return
+	}
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		nethttp.Error(w, "Too many attempts. Try again in a minute.", nethttp.StatusTooManyRequests)
+		return
+	}
 	mfa, err := s.cfg.Store.MFA(r.Context(), a.ID)
 	if err != nil || mfa.Status != "active" {
 		nethttp.Error(w, "MFA is not active", 400)
@@ -182,18 +197,18 @@ func (s *Server) portalRegenerate(w nethttp.ResponseWriter, r *nethttp.Request) 
 		nethttp.Error(w, "invalid authenticator code", 403)
 		return
 	}
-	consumed, err := s.cfg.Store.ConsumeTOTPStep(r.Context(), a.ID, step)
-	if err != nil || !consumed {
-		nethttp.Error(w, "code already used", 403)
-		return
-	}
 	codes, hashes, err := security.GenerateRecoveryCodes(10)
 	if err != nil {
 		nethttp.Error(w, "unable to generate recovery codes", 500)
 		return
 	}
-	if err := s.cfg.Store.ReplaceRecoveryCodes(r.Context(), a.ID, hashes); err != nil {
+	consumed, err := s.cfg.Store.ReplaceRecoveryCodes(r.Context(), a.ID, mfa.SecretCiphertext, step, hashes)
+	if err != nil {
 		nethttp.Error(w, "unable to replace recovery codes", 500)
+		return
+	}
+	if !consumed {
+		nethttp.Error(w, "The code was already used or MFA changed.", nethttp.StatusForbidden)
 		return
 	}
 	_ = s.cfg.Store.Audit(r.Context(), "user", a.ID, "recovery_codes.regenerated", "user", a.ID, "success", remoteIP(r), nil)

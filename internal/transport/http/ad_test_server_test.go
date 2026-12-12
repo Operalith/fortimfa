@@ -94,6 +94,8 @@ func serveTestAD(conn net.Conn, usernames []string, binds *atomic.Int32) {
 					attributes = testADAttributes(map[string]string{"tokenGroups": testADITSID})
 				} else if base == "CN="+usernames[4]+","+testADBase {
 					attributes = testADAttributes(map[string]string{"tokenGroups": testADStaffSID})
+				} else if strings.HasPrefix(base, "CN=load-") {
+					attributes = testADAttributes(map[string]string{"tokenGroups": testADStaffSID})
 				}
 				if !writeTestAD(conn, id, ldap.ApplicationSearchResultEntry, testADString(base), attributes) {
 					return

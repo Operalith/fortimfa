@@ -15,22 +15,29 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-func (s *Service) authenticateLDAP(ctx context.Context, source store.DirectorySource, username, password string) bool {
+func (s *Service) authenticateLDAP(ctx context.Context, source store.DirectorySource, username, password string) string {
 	if !source.IsActive || password == "" || strings.ContainsRune(password, '\x00') {
-		return false
+		return "directory_unavailable"
 	}
 	conn, err := s.bindDirectory(ctx, source)
 	if err != nil {
 		s.metrics.LDAPFailure.Add(1)
-		return false
+		return "directory_unavailable"
 	}
 	defer conn.Close()
 	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})
 	if err != nil {
 		s.metrics.LDAPFailure.Add(1)
-		return false
+		return "directory_unavailable"
 	}
-	return conn.Bind(entry.DN, password) == nil
+	if err := conn.Bind(entry.DN, password); err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			return "invalid_credentials"
+		}
+		s.metrics.LDAPFailure.Add(1)
+		return "directory_unavailable"
+	}
+	return ""
 }
 
 // VerifyADSource checks the service bind and search base before saving a directory source.

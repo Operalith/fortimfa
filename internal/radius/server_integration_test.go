@@ -76,7 +76,7 @@ func testRADIUS(t *testing.T, challenge bool) {
 	if err := repository.BeginEnrollment(ctx, user.ID, encrypted, "Test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ActivateEnrollment(ctx, user.ID, 0, nil); err != nil {
+	if err := repository.ActivateEnrollment(ctx, user.ID, encrypted, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	shared := "RADIUS integration shared secret"

@@ -50,9 +50,15 @@ func TestRecoveryCodesRegenerationAndTOTPReplayAreAtomic(t *testing.T) {
 	if err := repository.BeginEnrollment(ctx, user.ID, "encrypted-secret", "Test"); err != nil {
 		t.Fatal(err)
 	}
+	if err := repository.ActivateEnrollment(ctx, user.ID, "stale-secret", 99, nil); !errors.Is(err, store.ErrEnrollmentChanged) {
+		t.Fatalf("confirmation accepted a different secret: %v", err)
+	}
 	oldHash := security.RecoveryCodeHash("AAAAA-BBBBB-CCCCC-DDDDD")
-	if err := repository.ActivateEnrollment(ctx, user.ID, 99, [][]byte{oldHash}); err != nil {
+	if err := repository.ActivateEnrollment(ctx, user.ID, "encrypted-secret", 99, [][]byte{oldHash}); err != nil {
 		t.Fatal(err)
+	}
+	if err := repository.BeginEnrollment(ctx, user.ID, "replacement-secret", "Test"); !errors.Is(err, store.ErrMFAAlreadyActive) {
+		t.Fatalf("active MFA could be replaced from enrollment: %v", err)
 	}
 	if ok, err := repository.ConsumeRecoveryCode(ctx, user.ID, oldHash); err != nil || !ok {
 		t.Fatalf("first recovery use: ok=%v err=%v", ok, err)
@@ -61,7 +67,7 @@ func TestRecoveryCodesRegenerationAndTOTPReplayAreAtomic(t *testing.T) {
 		t.Fatalf("recovery replay: ok=%v err=%v", ok, err)
 	}
 	newHash := security.RecoveryCodeHash("EEEEE-FFFFF-11111-22222")
-	if err := repository.ReplaceRecoveryCodes(ctx, user.ID, [][]byte{newHash}); err != nil {
+	if ok, err := repository.ReplaceRecoveryCodes(ctx, user.ID, "encrypted-secret", 100, [][]byte{newHash}); err != nil || !ok {
 		t.Fatal(err)
 	}
 	if ok, _ := repository.ConsumeRecoveryCode(ctx, user.ID, oldHash); ok {
@@ -70,13 +76,13 @@ func TestRecoveryCodesRegenerationAndTOTPReplayAreAtomic(t *testing.T) {
 	if ok, _ := repository.ConsumeRecoveryCode(ctx, user.ID, newHash); !ok {
 		t.Fatal("new recovery code rejected")
 	}
-	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, 100); !ok {
+	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, "encrypted-secret", 101); !ok {
 		t.Fatal("first TOTP step rejected")
 	}
-	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, 100); ok {
+	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, "encrypted-secret", 101); ok {
 		t.Fatal("TOTP replay accepted")
 	}
-	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, 101); !ok {
+	if ok, _ := repository.ConsumeTOTPStep(ctx, user.ID, "encrypted-secret", 102); !ok {
 		t.Fatal("new TOTP step rejected")
 	}
 }

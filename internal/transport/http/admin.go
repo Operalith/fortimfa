@@ -113,7 +113,7 @@ func (s *Server) adminCreateUser(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "invalid username", 400)
 		return
 	}
-	hash, err := security.HashPassword(r.FormValue("password"))
+	hash, err := security.HashPasswordContext(r.Context(), r.FormValue("password"))
 	if err != nil {
 		nethttp.Error(w, err.Error(), 400)
 		return

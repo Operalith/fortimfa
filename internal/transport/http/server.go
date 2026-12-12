@@ -3,9 +3,7 @@ package http
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -15,10 +13,12 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Operalith/fortimfa/internal/auth"
 	"github.com/Operalith/fortimfa/internal/config"
 	"github.com/Operalith/fortimfa/internal/observability"
+	"github.com/Operalith/fortimfa/internal/platform/cache"
 	"github.com/Operalith/fortimfa/internal/security"
 	"github.com/Operalith/fortimfa/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -112,6 +112,9 @@ func (s *Server) registerRoutes(mux *nethttp.ServeMux) {
 func (s *Server) middleware(next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		requestID, _ := security.RandomToken(12)
+		if strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/portal/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
 		w.Header().Set("X-Request-ID", requestID)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -340,21 +343,33 @@ func (s *Server) adminLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	username := strings.TrimSpace(strings.ToLower(r.FormValue("username")))
 	password := r.FormValue("password")
-	key := sha256.Sum256([]byte(username + "\x00" + remoteIP(r)))
-	redisKey := "fortimfa:admin-login:" + hex.EncodeToString(key[:])
-	count, err := s.cfg.Redis.Incr(r.Context(), redisKey).Result()
-	if err == nil && count == 1 {
-		s.cfg.Redis.Expire(r.Context(), redisKey, time.Minute)
+	data := pageData{Title: "Admin login", Error: "Invalid username or password."}
+	if username == "" || !utf8.ValidString(username) || utf8.RuneCountInString(username) > 150 ||
+		strings.ContainsRune(username, '\x00') || password == "" || len(password) > security.MaxPasswordBytes {
+		s.render(w, nethttp.StatusUnauthorized, "login", data)
+		return
 	}
-	admin, lookupErr := s.cfg.Store.AdminByUsername(r.Context(), username)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	allowed, err := cache.AllowLogin(ctx, s.cfg.Redis, "admin:primary", remoteIP(r), username, 120, 10)
+	if err != nil || !allowed {
+		s.renderLoginUnavailable(w, "login", data, err == nil)
+		return
+	}
+	admin, lookupErr := s.cfg.Store.AdminByUsername(ctx, username)
+	if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
+		s.renderLoginUnavailable(w, "login", data, false)
+		return
+	}
 	passwordHash := admin.PasswordHash
 	if lookupErr != nil {
 		passwordHash = s.dummyPasswordHash
 	}
-	passwordValid := security.VerifyPassword(passwordHash, password)
-	if err != nil || count > 10 || lookupErr != nil || !admin.IsActive || !passwordValid {
+	passwordValid := security.VerifyPasswordContext(ctx, passwordHash, password)
+	if lookupErr != nil || !admin.IsActive || !passwordValid {
 		_ = s.cfg.Store.Audit(r.Context(), "system", "", "admin.login", "admin", "", "failure", remoteIP(r), map[string]any{"username": username})
-		s.render(w, nethttp.StatusUnauthorized, "login", pageData{Title: "Admin login", Error: "Invalid username or password."})
+		s.render(w, nethttp.StatusUnauthorized, "login", data)
 		return
 	}
 	if err := s.newSession(w, r, "admin", admin.ID, "fortimfa_admin", passwordHash); err != nil {
@@ -393,9 +408,18 @@ func (s *Server) portalLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "invalid origin", nethttp.StatusForbidden)
 		return
 	}
-	result := s.cfg.Auth.AuthenticatePrimary(r.Context(), r.FormValue("username"), r.FormValue("password"), auth.Metadata{Source: "portal", SourceIP: remoteIP(r)})
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	result := s.cfg.Auth.AuthenticatePrimary(ctx, r.FormValue("username"), r.FormValue("password"), auth.Metadata{Source: "portal", SourceIP: remoteIP(r)})
 	if !result.OK {
-		s.render(w, nethttp.StatusUnauthorized, "portal-login", pageData{Title: "User sign in", Error: "Invalid username or password."})
+		data := pageData{Title: "User sign in", Error: "Invalid username or password."}
+		switch result.Reason {
+		case "rate_limited", "rate_limit_unavailable", "policy_unavailable":
+			s.renderLoginUnavailable(w, "portal-login", data, result.Reason == "rate_limited")
+		default:
+			s.render(w, nethttp.StatusUnauthorized, "portal-login", data)
+		}
 		return
 	}
 	if err := s.newSession(w, r, "user", result.User.ID, "fortimfa_user", ""); err != nil {
@@ -404,6 +428,17 @@ func (s *Server) portalLogin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	nethttp.Redirect(w, r, "/portal/", nethttp.StatusSeeOther)
 }
+func (s *Server) renderLoginUnavailable(w nethttp.ResponseWriter, page string, data pageData, limited bool) {
+	status := nethttp.StatusServiceUnavailable
+	data.Error = "Sign-in is temporarily unavailable. Try again shortly."
+	if limited {
+		status = nethttp.StatusTooManyRequests
+		w.Header().Set("Retry-After", "60")
+		data.Error = "Too many sign-in attempts. Try again in a minute."
+	}
+	s.render(w, status, page, data)
+}
+
 func (s *Server) portalLogout(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if r.Method != nethttp.MethodPost {
 		w.WriteHeader(nethttp.StatusMethodNotAllowed)
@@ -422,7 +457,7 @@ func (s *Server) portalLogout(w nethttp.ResponseWriter, r *nethttp.Request) {
 func (s *Server) sameOriginPost(r *nethttp.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
-		return true
+		return r.Header.Get("Sec-Fetch-Site") != "cross-site"
 	}
 
 	// Sandboxed desktop webviews can intentionally serialize the Origin header

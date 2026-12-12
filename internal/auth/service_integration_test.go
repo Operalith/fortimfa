@@ -58,7 +58,7 @@ func TestAuthenticationSuccessFailuresReplayRecoveryAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 	recoveryPlain := "AAAAA-BBBBB-CCCCC-DDDDD"
-	if err := repository.ActivateEnrollment(ctx, user.ID, 0, [][]byte{security.RecoveryCodeHash(recoveryPlain)}); err != nil {
+	if err := repository.ActivateEnrollment(ctx, user.ID, encrypted, 0, [][]byte{security.RecoveryCodeHash(recoveryPlain)}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.AuthConfig{MaxFailedAttempts: 20, LockoutDuration: time.Minute, RateLimitPerMinute: 100}

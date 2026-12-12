@@ -52,6 +52,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	poolConfig.MaxConns = 10
 	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
@@ -88,7 +89,7 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	manager := security.NewTOTP(cipher, "Test", 1)
 	encrypted, _ := cipher.Encrypt([]byte("JBSWY3DPEHPK3PXP"))
 	_ = repository.BeginEnrollment(ctx, user.ID, encrypted, "Test")
-	_ = repository.ActivateEnrollment(ctx, user.ID, 0, [][]byte{security.RecoveryCodeHash("AAAAA-BBBBB-CCCCC-DDDDD")})
+	_ = repository.ActivateEnrollment(ctx, user.ID, encrypted, 0, [][]byte{security.RecoveryCodeHash("AAAAA-BBBBB-CCCCC-DDDDD")})
 	authCfg := config.AuthConfig{TOTPIssuer: "Test", TOTPSkew: 1, MaxFailedAttempts: 20, LockoutDuration: time.Minute, RateLimitPerMinute: 100}
 	metrics := &observability.Metrics{}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -157,7 +158,11 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 	sourceName := fmt.Sprintf("directory-test-%d", suffix)
 	first, second := sourceName+"-first", sourceName+"-second"
 	autoMember, outside, conflict := sourceName+"-auto", sourceName+"-outside", sourceName+"-conflict"
-	port, ca, binds := testADServer(t, []string{first, second, sourceName + "-disabled", autoMember, outside, conflict})
+	loadUsers := make([]string, 50)
+	for i := range loadUsers {
+		loadUsers[i] = fmt.Sprintf("load-%d-%02d", suffix, i)
+	}
+	port, ca, binds := testADServer(t, append([]string{first, second, sourceName + "-disabled", autoMember, outside, conflict}, loadUsers...))
 	encryptedPassword, err := cipher.Encrypt([]byte(testADPassword))
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +456,34 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			!strings.Contains(response.Body.String(), "Forti-Staff") {
 			t.Fatalf("saved mappings status=%d", response.Code)
 		}
-		testMappedRADIUS(t, repository, cipher, authService, logger, metrics, first, second)
+		for _, name := range loadUsers {
+			if _, err := repository.RegisterLDAPUser(ctx, source, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() {
+			if _, err := pool.Exec(ctx, "DELETE FROM users WHERE username=ANY($1)", loadUsers); err != nil {
+				t.Error(err)
+			}
+		})
+		testMappedRADIUS(t, repository, cipher, authService, logger, metrics, first, second, loadUsers)
+		t.Run("50 simultaneous portal sign-ins", func(t *testing.T) {
+			elapsed := make([]time.Duration, len(loadUsers))
+			t.Run("concurrent", func(t *testing.T) {
+				for i, username := range loadUsers {
+					t.Run(strconv.Itoa(i), func(t *testing.T) {
+						t.Parallel()
+						started := time.Now()
+						form := url.Values{"username": {username}, "password": {testADUserPassword}}
+						if response := post("/portal/login", form); response.Code != 303 || response.Header().Get("Location") != "/portal/" {
+							t.Fatalf("portal sign-in status=%d", response.Code)
+						}
+						elapsed[i] = time.Since(started)
+					})
+				}
+			})
+			reportLatency(t, "portal", elapsed)
+		})
 		mappings, err := repository.ADGroupMappings(ctx, sourceID)
 		if err != nil || len(mappings) != 2 {
 			t.Fatalf("unexpected mapping count: %d (%v)", len(mappings), err)

@@ -121,16 +121,32 @@ func (s *Store) UnlockUser(ctx context.Context, id string) error {
 func (s *Store) RecordAuthFailure(ctx context.Context, id string, maxAttempts int, lockout time.Duration) (bool, error) {
 	var locked bool
 	err := s.db.QueryRow(ctx, `UPDATE users SET
-		failed_attempts=failed_attempts+1,
-		locked_until=CASE WHEN failed_attempts+1 >= $2 THEN NOW()+$3::interval ELSE locked_until END,
-		status=CASE WHEN failed_attempts+1 >= $2 THEN 'locked' ELSE status END
-		WHERE id=$1 RETURNING locked_until IS NOT NULL`, id, maxAttempts, lockout.String()).Scan(&locked)
+		failed_attempts=(CASE WHEN status='locked' THEN 0 ELSE failed_attempts END)+1,
+		locked_until=CASE WHEN (CASE WHEN status='locked' THEN 0 ELSE failed_attempts END)+1 >= $2
+			THEN NOW()+$3::interval ELSE NULL END,
+		status=CASE WHEN (CASE WHEN status='locked' THEN 0 ELSE failed_attempts END)+1 >= $2 THEN 'locked' ELSE 'active' END
+		WHERE id=$1 AND (status='active' OR (status='locked' AND locked_until<=NOW()))
+		RETURNING status='locked'`, id, maxAttempts, lockout.String()).Scan(&locked)
 	return locked, err
 }
 
 func (s *Store) RecordAuthSuccess(ctx context.Context, id string) error {
-	_, err := s.db.Exec(ctx, `UPDATE users SET failed_attempts=0, locked_until=NULL,
-		status=CASE WHEN status='locked' THEN 'active' ELSE status END, last_login_at=NOW() WHERE id=$1`, id)
+	tag, err := s.db.Exec(ctx, `UPDATE users SET failed_attempts=0, locked_until=NULL, status='active',last_login_at=NOW()
+		WHERE id=$1 AND (status='active' OR (status='locked' AND locked_until<=NOW()))`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+func (s *Store) RecordPortalLogin(ctx context.Context, id string) error {
+	// A password-only portal sign-in cannot clear RADIUS MFA failures.
+	tag, err := s.db.Exec(ctx, `UPDATE users SET last_login_at=NOW(),
+		failed_attempts=CASE WHEN status='locked' THEN 0 ELSE failed_attempts END, locked_until=NULL, status='active'
+		WHERE id=$1 AND (status='active' OR (status='locked' AND locked_until<=NOW()))`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 

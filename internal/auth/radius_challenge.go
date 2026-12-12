@@ -44,8 +44,11 @@ func (s *Service) CompleteRADIUSChallenge(ctx context.Context, username, state, 
 	if !s.loadPolicy(ctx, &meta) {
 		return s.failure(ctx, store.User{}, username, "policy_unavailable", "", meta, started)
 	}
-	if !s.withinRateLimit(ctx, username, meta) {
-		return s.failure(ctx, store.User{}, username, "rate_limited", "", meta, started)
+	if username == "" || !validUsername(username) {
+		return Result{Reason: "invalid_credentials"}
+	}
+	if reason := s.loginLimit(ctx, username, meta, "otp"); reason != "" {
+		return Result{Reason: reason}
 	}
 	id, err := s.redis.GetDel(ctx, radiusChallengeKey(username, state, meta)).Result()
 	if err != nil {

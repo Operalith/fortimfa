@@ -3,6 +3,8 @@ package cache
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 
 	"github.com/Operalith/fortimfa/internal/config"
 	"github.com/redis/go-redis/v9"
@@ -15,12 +17,13 @@ import (
 // instead of failing only after authentication traffic arrives.
 func NewRedisClient(ctx context.Context, cfg config.RedisConfig) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
-		Password:     cfg.Password,
-		DB:           cfg.DB,
-		DialTimeout:  cfg.DialTimeout,
-		ReadTimeout:  cfg.ReadTimeout,
-		WriteTimeout: cfg.WriteTimeout,
+		Addr:                  net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		DialTimeout:           cfg.DialTimeout,
+		ReadTimeout:           cfg.ReadTimeout,
+		WriteTimeout:          cfg.WriteTimeout,
+		ContextTimeoutEnabled: true,
 	})
 
 	if err := client.Ping(ctx).Err(); err != nil {

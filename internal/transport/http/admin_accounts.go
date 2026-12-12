@@ -80,12 +80,12 @@ func (s *Server) adminAccount(w nethttp.ResponseWriter, r *nethttp.Request) {
 		render(nethttp.StatusServiceUnavailable, "Account unavailable.")
 		return
 	}
-	if len(current) > 1024 || !security.VerifyPassword(admin.PasswordHash, current) {
+	if !security.VerifyPasswordContext(ctx, admin.PasswordHash, current) {
 		_ = s.cfg.Store.Audit(ctx, "admin", admin.ID, "admin.password_change", "admin", admin.ID, "failure", remoteIP(r), nil)
 		render(nethttp.StatusForbidden, "The current password is incorrect.")
 		return
 	}
-	hash, err := security.HashPassword(password)
+	hash, err := security.HashPasswordContext(ctx, password)
 	if err != nil {
 		render(nethttp.StatusInternalServerError, "Unable to update the password.")
 		return
@@ -164,7 +164,7 @@ func (s *Server) adminAccounts(w nethttp.ResponseWriter, r *nethttp.Request) {
 		render(nethttp.StatusBadRequest, err.Error())
 		return
 	}
-	hash, err := security.HashPassword(password)
+	hash, err := security.HashPasswordContext(ctx, password)
 	if err != nil {
 		render(nethttp.StatusInternalServerError, "Unable to create the account.")
 		return

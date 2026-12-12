@@ -60,11 +60,33 @@
     <div class="page-title"><h1>{{.Title}}</h1><span class="pill">{{.Actor.Username}}</span></div>
 {{end}}
 
-{{define "foot"}}</main></div></body></html>{{end}}
+{{define "github-badge"}}
+<a class="github-badge" href="https://github.com/Operalith/fortimfa" target="_blank" rel="noopener noreferrer">
+  <strong>GitHub</strong><span>Operalith/fortimfa</span>
+</a>
+{{end}}
+
+{{define "foot"}}<footer class="app-footer">{{template "github-badge" .}}</footer></main></div></body></html>{{end}}
 
 {{define "message"}}
 {{if .Error}}<div class="alert error" role="alert">{{.Error}}</div>{{end}}
 {{if .Notice}}<div class="alert success" role="status">{{.Notice}}</div>{{end}}
+{{end}}
+
+{{define "login-password"}}
+        <div class="field">
+          <label for="{{.}}">Password</label>
+          <div class="password-field">
+            <input id="{{.}}" type="password" name="password" autocomplete="current-password" required>
+            <button type="button" class="password-toggle" data-password-toggle="{{.}}" aria-controls="{{.}}" aria-label="Show password" title="Show password" hidden>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+                <path class="password-eye-slash" d="m3 3 18 18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
 {{end}}
 
 {{define "login"}}
@@ -74,16 +96,18 @@
     <div class="auth-brand">
       <span class="brand">{{template "brand-mark"}}<span>FortiMFA</span></span>
       <p>Administration</p>
+      {{template "github-badge" .}}
     </div>
     <section class="auth-card" aria-labelledby="login-title">
       <h1 id="login-title">Administrator sign in</h1>
+      <p class="muted">Manage users, directory connections and authentication policy.</p>
       {{template "message" .}}
       <form method="post" action="/admin/login">
-        <label>Username <input name="username" autocomplete="username" required autofocus></label>
-        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+        <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="150" required autofocus></label>
+        {{template "login-password" "admin-password"}}
         <button type="submit">Sign in</button>
       </form>
-      <p class="auth-link"><a href="/portal/login">Go to user enrollment</a></p>
+      <p class="auth-link"><a href="/portal/login">Go to user enrollment <span aria-hidden="true">→</span></a></p>
     </section>
   </div>
 </main>
@@ -97,29 +121,18 @@
     <div class="auth-brand">
       <span class="brand">{{template "brand-mark"}}<span>FortiMFA</span></span>
       <p>User enrollment</p>
+      {{template "github-badge" .}}
     </div>
     <section class="auth-card" aria-labelledby="portal-login-title">
-      <h1 id="portal-login-title">Sign in to set up MFA</h1>
+      <h1 id="portal-login-title">Set up your authenticator</h1>
       <p class="muted">Use your AD short username or your assigned FortiMFA account.</p>
       {{template "message" .}}
       <form method="post" action="/portal/login">
-        <label>Username <input name="username" autocomplete="username" required autofocus></label>
-        <div class="field">
-          <label for="portal-password">Password</label>
-          <div class="password-field">
-            <input id="portal-password" type="password" name="password" autocomplete="current-password" required>
-            <button type="button" class="password-toggle" data-password-toggle="portal-password" aria-controls="portal-password" aria-label="Show password" title="Show password" hidden>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/>
-                <circle cx="12" cy="12" r="2.5"/>
-                <path class="password-eye-slash" d="m3 3 18 18"/>
-              </svg>
-            </button>
-          </div>
-        </div>
+        <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="150" required autofocus></label>
+        {{template "login-password" "portal-password"}}
         <button type="submit">Continue</button>
       </form>
-      <p class="auth-link"><a href="/admin/login">Administrator sign in</a></p>
+      <p class="auth-link"><a href="/admin/login">Administrator sign in <span aria-hidden="true">→</span></a></p>
     </section>
   </div>
 </main>

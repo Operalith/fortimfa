@@ -88,7 +88,7 @@ func (s *Store) TouchAdminLogin(ctx context.Context, id string) error {
 func (s *Store) CreateUserSession(ctx context.Context, tokenHash []byte, id, ip, userAgent string, ttl time.Duration) error {
 	tag, err := s.db.Exec(ctx, `INSERT INTO web_sessions(token_hash,actor_type,actor_id,expires_at,ip_address,user_agent)
 		SELECT $1,'user',id,NOW()+$5::interval,NULLIF($3,'')::inet,$4 FROM users
-		WHERE id=$2 AND status<>'disabled' FOR SHARE`, tokenHash, id, ip, userAgent, ttl.String())
+		WHERE id=$2 AND (status='active' OR (status='locked' AND locked_until<=NOW())) FOR SHARE`, tokenHash, id, ip, userAgent, ttl.String())
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
@@ -109,8 +109,11 @@ func (s *Store) CreateAdminSession(ctx context.Context, tokenHash []byte, id, ve
 
 func (s *Store) SessionByToken(ctx context.Context, tokenHash []byte, actorType string) (Session, error) {
 	var session Session
-	err := s.db.QueryRow(ctx, `UPDATE web_sessions SET last_seen_at=NOW() WHERE token_hash=$1 AND actor_type=$2 AND expires_at>NOW()
-		RETURNING id,actor_type,actor_id,expires_at`, tokenHash, actorType).Scan(&session.ID, &session.ActorType, &session.ActorID, &session.ExpiresAt)
+	err := s.db.QueryRow(ctx, `WITH touched AS (
+			UPDATE web_sessions SET last_seen_at=NOW()
+			WHERE token_hash=$1 AND actor_type=$2 AND expires_at>NOW() AND last_seen_at<NOW()-INTERVAL '5 minutes'
+		)
+		SELECT id,actor_type,actor_id,expires_at FROM web_sessions WHERE token_hash=$1 AND actor_type=$2 AND expires_at>NOW()`, tokenHash, actorType).Scan(&session.ID, &session.ActorType, &session.ActorID, &session.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}

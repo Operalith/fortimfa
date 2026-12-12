@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -180,6 +181,12 @@ func (c Config) Validate() error {
 	}
 	if c.HTTP.PublicURL == "" {
 		return fmt.Errorf("PUBLIC_URL must not be empty")
+	}
+	if c.App.Env == "production" {
+		publicURL, err := url.Parse(c.HTTP.PublicURL)
+		if err != nil || publicURL.Scheme != "https" || publicURL.Hostname() == "" || publicURL.User != nil || !c.Security.CookieSecure {
+			return fmt.Errorf("production requires an HTTPS PUBLIC_URL and COOKIE_SECURE=true")
+		}
 	}
 	if c.Security.EncryptionKey == "" {
 		return fmt.Errorf("ENCRYPTION_KEY is required (base64-encoded 32 bytes)")
