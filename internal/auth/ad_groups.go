@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -38,7 +39,7 @@ func directoryDomain(conn *ldap.Conn, source store.DirectorySource) (store.Direc
 }
 
 func (s *Service) ListADGroups(ctx context.Context, source store.DirectorySource, query string) ([]ADGroup, bool, error) {
-	conn, err := s.bindManagedAD(ctx, source)
+	conn, err := s.bindManagedAD(ctx, source, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -94,17 +95,24 @@ readPages:
 
 // ADGroupSIDs reads AD's effective security group membership for an enabled user.
 func (s *Service) ADGroupSIDs(ctx context.Context, source store.DirectorySource, username string) (map[string]bool, error) {
-	conn, err := s.bindManagedAD(ctx, source)
+	var groups map[string]bool
+	conn, err := s.bindManagedAD(ctx, source, func(conn *ldap.Conn) error {
+		entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree,
+			renderLDAPFilter(source.UserSearchFilter, username), []string{"sAMAccountName", "userAccountControl"})
+		if err != nil {
+			return fmt.Errorf("unable to verify the AD account for group lookup: %w", err)
+		}
+		if !enabledADUser(entry) || !strings.EqualFold(entry.GetEqualFoldAttributeValue("sAMAccountName"), username) {
+			return errors.New("unable to verify the AD account for group lookup")
+		}
+		groups, err = adUserGroupSIDs(conn, source, entry.DN)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree,
-		renderLDAPFilter(source.UserSearchFilter, username), []string{"sAMAccountName", "userAccountControl"})
-	if err != nil || !enabledADUser(entry) || !strings.EqualFold(entry.GetEqualFoldAttributeValue("sAMAccountName"), username) {
-		return nil, errors.New("unable to verify the AD account for group lookup")
-	}
-	return adUserGroupSIDs(conn, source, entry.DN)
+	_ = conn.Close()
+	return groups, nil
 }
 
 func adUserGroupSIDs(conn *ldap.Conn, source store.DirectorySource, userDN string) (map[string]bool, error) {
@@ -112,7 +120,7 @@ func adUserGroupSIDs(conn *ldap.Conn, source store.DirectorySource, userDN strin
 	source.BaseDN = userDN
 	account, err := searchDirectory(conn, source, ldap.ScopeBaseObject, "(objectClass=user)", []string{"tokenGroups"})
 	if err != nil {
-		return nil, errors.New("unable to read effective AD security group membership")
+		return nil, fmt.Errorf("unable to read effective AD security group membership: %w", err)
 	}
 	groups := make(map[string]bool)
 	for _, sid := range account.GetEqualFoldRawAttributeValues("tokenGroups") {

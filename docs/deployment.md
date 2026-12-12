@@ -54,6 +54,8 @@ All roles can change their own password. In **Authentication policy**, a super a
 
 The CLI `fortimfa directory create` and `fortimfa directory add-user` commands are available for scripted provisioning.
 
+Enter an optional **Secondary hostname** for another controller of the same domain. Both controllers use the source's port, transport, bind account, search base and trust bundle. **Test connection** verifies both controllers and compares their AD domain SIDs. FortiMFA retries through the secondary controller on a connection or service failure. A rejected user password ends that login attempt. The CLI accepts `--secondary-host` during source creation.
+
 ## EAP-TTLS pilot
 
 1. Use a host with a stable private listener address reachable from the FortiGate. Restrict UDP 1812 at the host or upstream firewall to the FortiGate's exact source IP. Verify that the deployment preserves this IP through Docker's published UDP port.

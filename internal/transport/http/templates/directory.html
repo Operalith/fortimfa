@@ -10,7 +10,7 @@
           {{range .DirectorySources}}
           <tr>
             <td><strong>{{.Name}}</strong></td>
-            <td>{{.Host}} · {{.Port}}</td>
+            <td>{{.Host}} · {{.Port}}{{if .SecondaryHost}}<small>Secondary {{.SecondaryHost}}</small>{{end}}</td>
             <td>{{.TLSMode}}</td>
             <td>{{if .IsActive}}Active{{else}}Disabled{{end}}</td>
             <td>
@@ -43,7 +43,10 @@
       <input type="hidden" name="version" value="{{.Directory.UpdatedAt.UnixMicro}}">
       {{end}}
       <label>Name <input name="name" value="{{.Directory.Name}}" maxlength="100" required></label>
-      <label>Server hostname <input name="host" value="{{.Directory.Host}}" maxlength="255" required></label>
+      <label>Primary hostname <input name="host" value="{{.Directory.Host}}" maxlength="255" required></label>
+      <label>Secondary hostname <input name="secondary_host" value="{{.Directory.SecondaryHost}}" maxlength="255">
+        <small class="muted">Optional. Use another controller of the same domain with the same port and transport.</small>
+      </label>
       <label>Transport
         <select name="tls_mode">
           <option value="starttls" {{if eq .Directory.TLSMode "starttls"}}selected{{end}}>LDAP with StartTLS</option>

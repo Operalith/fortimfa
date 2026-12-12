@@ -264,6 +264,22 @@ func TestAdminLoginAuthorizationCSRFAndMFAReset(t *testing.T) {
 			t.Fatalf("invalid enrollment record for %s: %v", name, err)
 		}
 	}
+	t.Run("AD secondary controller", func(t *testing.T) {
+		fallback := source
+		fallback.Host = "127.0.0.2"
+		fallback.SecondaryHost = source.Host
+		userList, _, err := authService.ListADUsers(ctx, fallback, first)
+		if err != nil || len(userList) != 1 || userList[0].Username != first {
+			t.Fatalf("AD search did not fail over: found %d, error %v", len(userList), err)
+		}
+		groups, err := authService.ADGroupSIDs(ctx, fallback, first)
+		if err != nil || !groups[testADITSID] {
+			t.Fatalf("AD group lookup did not fail over: %v", err)
+		}
+		if err := authService.VerifyADSource(ctx, fallback); err == nil {
+			t.Fatal("configuration verification accepted an unreachable primary")
+		}
+	})
 	response = get(browsePath, "application/json")
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"taken":["`+first+`","`+second+`"]`) &&
 		!strings.Contains(response.Body.String(), `"taken":["`+second+`","`+first+`"]`) {

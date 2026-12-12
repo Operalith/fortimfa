@@ -21,6 +21,7 @@ type DirectorySource struct {
 	Name                   string
 	Type                   string
 	Host                   string
+	SecondaryHost          string
 	Port                   int
 	BaseDN                 string
 	BindDN                 string

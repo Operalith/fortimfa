@@ -26,7 +26,7 @@ func (s *Service) ADGroupEnrollment(ctx context.Context, source store.DirectoryS
 	if err != nil || !validSID(sid) {
 		return mapping, nil, errors.New("select an AD security group")
 	}
-	conn, err := s.bindManagedAD(ctx, source)
+	conn, err := s.bindManagedAD(ctx, source, nil)
 	if err != nil {
 		return mapping, nil, err
 	}

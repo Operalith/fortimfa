@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Operalith/fortimfa/internal/auth"
 	"github.com/Operalith/fortimfa/internal/config"
 	"github.com/Operalith/fortimfa/internal/platform/database"
 	"github.com/Operalith/fortimfa/internal/security"
@@ -30,9 +31,11 @@ func directoryCommand(args []string) {
 	var secretStdin bool
 	var allowPlaintext bool
 	var startTLS bool
+	var cipher *security.Cipher
 	switch args[0] {
 	case "create":
 		flags.StringVar(&source.Host, "host", "", "LDAP server host (certificate name for LDAPS)")
+		flags.StringVar(&source.SecondaryHost, "secondary-host", "", "optional secondary controller in the same domain")
 		flags.IntVar(&source.Port, "port", 0, "LDAP port (636 for LDAPS; 389 otherwise)")
 		flags.StringVar(&source.BaseDN, "base-dn", "", "AD user search base")
 		flags.StringVar(&source.BindDN, "bind-dn", "", "read-only bind account DN or UPN")
@@ -63,8 +66,8 @@ func directoryCommand(args []string) {
 			defaultPort = 389
 		}
 		if allowPlaintext {
-			if cfg.App.Env == "production" || caFile != "" || startTLS {
-				log.Fatal("plaintext LDAP is unavailable in production, with --ca-file, or with --starttls")
+			if cfg.App.Env == "production" || caFile != "" || startTLS || source.SecondaryHost != "" {
+				log.Fatal("plaintext LDAP is unavailable in production, with a secondary controller, with --ca-file, or with --starttls")
 			}
 			source.TLSMode = "plain"
 			defaultPort = 389
@@ -75,13 +78,17 @@ func directoryCommand(args []string) {
 		if source.Host == "" || strings.ContainsAny(source.Host, "/:@?# \t\r\n") || source.Port < 1 || source.Port > 65535 || source.BindDN == "" || !secretStdin {
 			log.Fatal("LDAP host, valid port, base DN, bind account and --secret-stdin are required")
 		}
+		if len(source.SecondaryHost) > 255 || strings.ContainsAny(source.SecondaryHost, "/:@?# \t\r\n") ||
+			strings.EqualFold(strings.TrimSuffix(source.Host, "."), strings.TrimSuffix(source.SecondaryHost, ".")) {
+			log.Fatal("secondary controller must be a different LDAP hostname")
+		}
 		if dn, err := ldap.ParseDN(source.BaseDN); err != nil || len(dn.RDNs) == 0 {
 			log.Fatal("invalid LDAP base DN")
 		}
 		if caFile != "" {
 			source.CACertificatePEM = readCA(caFile)
 		}
-		cipher, err := security.NewCipher(cfg.Security.EncryptionKey)
+		cipher, err = security.NewCipher(cfg.Security.EncryptionKey)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -104,6 +111,13 @@ func directoryCommand(args []string) {
 	}
 	repository := store.New(db)
 	if args[0] == "create" {
+		if source.SecondaryHost != "" {
+			source.Type, source.IsActive, source.ConnectTimeoutSeconds = "active_directory", true, 5
+			service := auth.New(repository, nil, cipher, nil, cfg.Auth, nil, nil)
+			if err := service.VerifyADSource(ctx, source); err != nil {
+				log.Fatal("verify both AD controllers: ", err)
+			}
+		}
 		_, err = repository.CreateLDAPSource(ctx, source)
 	} else {
 		err = repository.AddLDAPUser(ctx, source.Name, username)

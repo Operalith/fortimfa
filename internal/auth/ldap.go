@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,43 +16,74 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+var errLDAPUnavailable = errors.New("LDAP controller unavailable")
+
 func (s *Service) authenticateLDAP(ctx context.Context, source store.DirectorySource, username, password string) string {
 	if !source.IsActive || password == "" || strings.ContainsRune(password, '\x00') {
 		return "directory_unavailable"
 	}
-	conn, err := s.bindDirectory(ctx, source)
+	conn, err := s.openDirectory(ctx, source, func(conn *ldap.Conn) error {
+		entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})
+		if err != nil {
+			return err
+		}
+		return conn.Bind(entry.DN, password)
+	})
 	if err != nil {
-		s.metrics.LDAPFailure.Add(1)
-		return "directory_unavailable"
-	}
-	defer conn.Close()
-	entry, err := searchDirectory(conn, source, ldap.ScopeWholeSubtree, renderLDAPFilter(source.UserSearchFilter, username), []string{"1.1"})
-	if err != nil {
-		s.metrics.LDAPFailure.Add(1)
-		return "directory_unavailable"
-	}
-	if err := conn.Bind(entry.DN, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
 			return "invalid_credentials"
 		}
 		s.metrics.LDAPFailure.Add(1)
 		return "directory_unavailable"
 	}
+	_ = conn.Close()
 	return ""
 }
 
 // VerifyADSource checks the service bind and search base before saving a directory source.
 func (s *Service) VerifyADSource(ctx context.Context, source store.DirectorySource) error {
-	conn, err := s.bindManagedAD(ctx, source)
-	if err != nil {
+	secondary := source.SecondaryHost
+	source.SecondaryHost = ""
+	domain, err := s.verifyADController(ctx, source, secondary != "")
+	if err != nil || secondary == "" {
 		return err
 	}
-	defer conn.Close()
-	_, err = searchDirectory(conn, source, ldap.ScopeBaseObject, "(objectClass=*)", []string{"1.1"})
+	source.Host = secondary
+	backupDomain, err := s.verifyADController(ctx, source, true)
 	if err != nil {
-		return errors.New("LDAP bind succeeded, but the base DN is missing or unreadable")
+		return fmt.Errorf("secondary controller: %w", err)
+	}
+	if !bytes.Equal(domain, backupDomain) {
+		return errors.New("the primary and secondary servers must serve the same AD domain")
 	}
 	return nil
+}
+
+func (s *Service) verifyADController(ctx context.Context, source store.DirectorySource, checkDomain bool) ([]byte, error) {
+	conn, err := s.bindManagedAD(ctx, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := searchDirectory(conn, source, ldap.ScopeBaseObject, "(objectClass=*)", []string{"1.1"}); err != nil {
+		return nil, errors.New("LDAP bind succeeded, but the base DN is missing or unreadable")
+	}
+	if !checkDomain {
+		return nil, nil
+	}
+	domain, err := directoryDomain(conn, source)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := searchDirectory(conn, domain, ldap.ScopeBaseObject, "(objectClass=domainDNS)", []string{"objectSid"})
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the AD domain SID: %w", err)
+	}
+	sid := entry.GetEqualFoldRawAttributeValue("objectSid")
+	if !validSID(sid) {
+		return nil, errors.New("AD did not return a valid domain SID")
+	}
+	return sid, nil
 }
 
 type ADLookup struct {
@@ -68,7 +100,7 @@ type ADUser struct {
 
 // ListADUsers keeps the AD paging cookie on one bound connection.
 func (s *Service) ListADUsers(ctx context.Context, source store.DirectorySource, query string) ([]ADUser, bool, error) {
-	conn, err := s.bindManagedAD(ctx, source)
+	conn, err := s.bindManagedAD(ctx, source, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -137,7 +169,7 @@ func (s *Service) LookupADUsers(ctx context.Context, source store.DirectorySourc
 		default:
 			if conn == nil {
 				var err error
-				conn, err = s.bindManagedAD(ctx, source)
+				conn, err = s.bindManagedAD(ctx, source, nil)
 				if err != nil {
 					return nil, err
 				}
@@ -177,16 +209,64 @@ func lookupADUser(conn *ldap.Conn, source store.DirectorySource, identity string
 	return username, nil
 }
 
-func (s *Service) bindManagedAD(ctx context.Context, source store.DirectorySource) (*ldap.Conn, error) {
+func (s *Service) bindManagedAD(ctx context.Context, source store.DirectorySource, operation func(*ldap.Conn) error) (*ldap.Conn, error) {
 	if !source.IsActive || source.Type != "active_directory" ||
 		(source.TLSMode != "ldaps" && source.TLSMode != "starttls") ||
 		source.BindDN == "" || source.BindPasswordCiphertext == "" {
 		return nil, errors.New("an active AD source with StartTLS or LDAPS and a service account is required")
 	}
-	return s.bindDirectory(ctx, source)
+	return s.openDirectory(ctx, source, operation)
 }
 
-func (s *Service) bindDirectory(ctx context.Context, source store.DirectorySource) (*ldap.Conn, error) {
+func (s *Service) openDirectory(ctx context.Context, source store.DirectorySource, operation func(*ldap.Conn) error) (*ldap.Conn, error) {
+	attempt := func(source store.DirectorySource, deadline time.Time, extendSearch bool) (*ldap.Conn, error) {
+		conn, err := s.bindDirectoryHost(ctx, source, deadline, extendSearch)
+		if err != nil || operation == nil {
+			return conn, err
+		}
+		if err := operation(conn); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+	secondary := source.SecondaryHost != "" && (source.TLSMode == "ldaps" || source.TLSMode == "starttls")
+	deadline := directoryDeadline(ctx, source, secondary)
+	conn, err := attempt(source, deadline, !secondary || operation == nil)
+	if !secondary || err == nil || !retryableLDAPError(err) || ctx.Err() != nil {
+		return conn, err
+	}
+	// Each TLS handshake validates the actual controller hostname.
+	source.Host = source.SecondaryHost
+	return attempt(source, directoryDeadline(ctx, source, false), true)
+}
+
+func retryableLDAPError(err error) bool {
+	return errors.Is(err, errLDAPUnavailable) ||
+		ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultUnavailable, ldap.LDAPResultBusy, ldap.LDAPResultTimeLimitExceeded)
+}
+
+func directoryDeadline(ctx context.Context, source store.DirectorySource, reserveSecondary bool) time.Time {
+	timeout := directoryConnectTimeout(source)
+	now := time.Now()
+	if limit, ok := ctx.Deadline(); ok {
+		remaining := limit.Sub(now)
+		if reserveSecondary {
+			remaining /= 2
+		}
+		timeout = min(timeout, remaining)
+	}
+	return now.Add(timeout)
+}
+
+func directoryConnectTimeout(source store.DirectorySource) time.Duration {
+	if source.ConnectTimeoutSeconds <= 0 {
+		return 5 * time.Second
+	}
+	return time.Duration(source.ConnectTimeoutSeconds) * time.Second
+}
+
+func (s *Service) bindDirectoryHost(ctx context.Context, source store.DirectorySource, deadline time.Time, extendSearch bool) (*ldap.Conn, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: source.Host}
 	if source.CACertificatePEM != "" {
 		pool, err := x509.SystemCertPool()
@@ -195,38 +275,30 @@ func (s *Service) bindDirectory(ctx context.Context, source store.DirectorySourc
 		}
 		tlsConfig.RootCAs = pool
 	}
-	timeout := time.Duration(source.ConnectTimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	deadline := time.Now().Add(timeout)
-	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
-		deadline = limit
-	}
 	dialer := &net.Dialer{Deadline: deadline}
 	socket, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(source.Host, strconv.Itoa(source.Port)))
 	if err != nil {
-		return nil, errors.New("unable to reach the LDAP server")
+		return nil, fmt.Errorf("%w: unable to reach the server", errLDAPUnavailable)
 	}
 	if err := socket.SetDeadline(deadline); err != nil {
 		_ = socket.Close()
-		return nil, errors.New("unable to set an LDAP connection deadline")
+		return nil, fmt.Errorf("%w: unable to set the connection deadline", errLDAPUnavailable)
 	}
 	if source.TLSMode == "ldaps" {
 		secure := tls.Client(socket, tlsConfig)
 		if err := secure.HandshakeContext(ctx); err != nil {
 			_ = socket.Close()
-			return nil, errors.New("LDAPS certificate or TLS handshake validation failed")
+			return nil, fmt.Errorf("%w: LDAPS handshake or certificate validation failed", errLDAPUnavailable)
 		}
 		socket = secure
 	}
 	conn := ldap.NewConn(socket, source.TLSMode == "ldaps")
 	conn.Start()
-	conn.SetTimeout(timeout)
+	conn.SetTimeout(directoryConnectTimeout(source))
 	if source.TLSMode == "starttls" {
 		if err := conn.StartTLS(tlsConfig); err != nil {
 			_ = conn.Close()
-			return nil, errors.New("LDAP StartTLS certificate or handshake validation failed")
+			return nil, fmt.Errorf("%w: StartTLS handshake or certificate validation failed", errLDAPUnavailable)
 		}
 	}
 	bindPassword := ""
@@ -242,14 +314,16 @@ func (s *Service) bindDirectory(ctx context.Context, source store.DirectorySourc
 	if source.BindDN != "" {
 		if err := conn.Bind(source.BindDN, bindPassword); err != nil {
 			_ = conn.Close()
+			if retryableLDAPError(err) {
+				return nil, fmt.Errorf("%w: LDAP service bind interrupted", errLDAPUnavailable)
+			}
 			return nil, errors.New("LDAP service account bind failed")
 		}
 	}
-	// A batch can use the remaining request budget after the bounded service bind.
-	if limit, ok := ctx.Deadline(); ok && limit.After(deadline) {
+	if limit, ok := ctx.Deadline(); extendSearch && ok && limit.After(deadline) {
 		if err := socket.SetDeadline(limit); err != nil {
 			_ = conn.Close()
-			return nil, errors.New("unable to set an LDAP search deadline")
+			return nil, fmt.Errorf("%w: unable to set the LDAP search deadline", errLDAPUnavailable)
 		}
 	}
 	return conn, nil
@@ -261,6 +335,9 @@ func searchDirectory(conn *ldap.Conn, source store.DirectorySource, scope int, f
 	if err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
 			return nil, errors.New("the LDAP search matched multiple entries")
+		}
+		if retryableLDAPError(err) {
+			return nil, fmt.Errorf("%w: search interrupted", errLDAPUnavailable)
 		}
 		return nil, errors.New("LDAP search failed")
 	}

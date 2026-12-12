@@ -106,6 +106,9 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 			return
 		}
 		data.Notice = "Connection verified for " + current.Name + ". TLS, the bind account and base DN are working."
+		if current.SecondaryHost != "" {
+			data.Notice = "Primary and secondary connections verified for " + current.Name + ". Both controllers serve the same AD domain."
+		}
 		render(nethttp.StatusOK, "")
 		return
 	}
@@ -124,6 +127,7 @@ func (s *Server) adminDirectory(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	if password == "" {
 		if current.BindPasswordCiphertext == "" || !strings.EqualFold(source.Host, current.Host) ||
+			(source.SecondaryHost != "" && !strings.EqualFold(source.SecondaryHost, current.SecondaryHost)) ||
 			source.Port != current.Port || source.TLSMode != current.TLSMode || source.BindDN != current.BindDN ||
 			source.CACertificatePEM != strings.TrimSpace(current.CACertificatePEM) {
 			render(nethttp.StatusBadRequest, "Enter the bind password for a new source or when changing its endpoint, bind account, or trusted CA.")
@@ -180,6 +184,7 @@ var ldapHostname = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]*$")
 func readDirectoryForm(r *nethttp.Request, source *store.DirectorySource) error {
 	source.Name = strings.TrimSpace(r.FormValue("name"))
 	source.Host = strings.TrimSpace(r.FormValue("host"))
+	source.SecondaryHost = strings.TrimSpace(r.FormValue("secondary_host"))
 	source.BaseDN = strings.TrimSpace(r.FormValue("base_dn"))
 	source.BindDN = strings.TrimSpace(r.FormValue("bind_dn"))
 	source.TLSMode = r.FormValue("tls_mode")
@@ -194,8 +199,12 @@ func readDirectoryForm(r *nethttp.Request, source *store.DirectorySource) error 
 	if source.Name == "" || len(source.Name) > 100 || strings.ContainsAny(source.Name, "\r\n\x00") {
 		return errors.New("enter an LDAP source name of at most 100 bytes")
 	}
-	if source.Host == "" || len(source.Host) > 255 || (net.ParseIP(source.Host) == nil && !ldapHostname.MatchString(source.Host)) {
+	if !validLDAPHost(source.Host) {
 		return errors.New("enter the LDAP hostname or IP address without a scheme or port")
+	}
+	if source.SecondaryHost != "" && (!validLDAPHost(source.SecondaryHost) ||
+		strings.EqualFold(strings.TrimSuffix(source.Host, "."), strings.TrimSuffix(source.SecondaryHost, "."))) {
+		return errors.New("enter a different LDAP hostname or IP address for the secondary controller")
 	}
 	if source.TLSMode != "starttls" && source.TLSMode != "ldaps" {
 		return errors.New("select StartTLS or LDAPS")
@@ -216,6 +225,10 @@ func readDirectoryForm(r *nethttp.Request, source *store.DirectorySource) error 
 		return errors.New("enter the service account DN or UPN")
 	}
 	return nil
+}
+
+func validLDAPHost(host string) bool {
+	return len(host) <= 255 && (net.ParseIP(host) != nil || ldapHostname.MatchString(host))
 }
 
 const maxADBatch = 100
