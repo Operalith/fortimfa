@@ -2,7 +2,7 @@
 
 ## Local Docker Compose
 
-Requirements are Docker Engine/Colima/Docker Desktop with Compose v2, `openssl`, and available TCP 8080 plus UDP 18120. The classic PAP port is published on loopback.
+Requirements are Docker Engine/Colima/Docker Desktop with Compose v2, `openssl`, and available TCP 8080 plus UDP 18120. Compose publishes both ports on loopback by default for local setup.
 
 ```bash
 cp .env.example .env
@@ -15,7 +15,7 @@ openssl rand -base64 24
 Put the first two outputs into `ENCRYPTION_KEY` and `SESSION_HMAC_KEY`; use the next two as the PostgreSQL and Redis passwords. Do not commit `.env`.
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose ps
 curl -fsS http://localhost:8080/readyz
 ```
@@ -25,8 +25,12 @@ Migrations run automatically and are serialized/recorded in `schema_migrations`.
 Create the first administrator without placing the password in shell history:
 
 ```bash
-printf '%s\n' 'choose-a-long-unique-password' | \
-  docker compose run --rm -T app admin create --username admin --full-name "FortiMFA Administrator" --password-stdin
+printf 'Initial admin password (at least 12 characters): '
+IFS= read -r -s fortimfa_admin_password
+printf '\n'
+printf '%s\n' "$fortimfa_admin_password" | \
+  docker compose exec -T app fortimfa admin create --username admin --full-name "FortiMFA Administrator" --password-stdin
+unset fortimfa_admin_password
 ```
 
 Open `http://localhost:8080/admin/login`. Create a local test user, then ask that user to open `http://localhost:8080/portal/login`, authenticate with the local primary password, scan the QR code, confirm a current code, and save the recovery codes.
@@ -112,4 +116,25 @@ go run ./cmd/fortimfa serve
 
 Back up PostgreSQL and the encryption key first. Build the new image, run it against a staging copy, and verify migrations and authentication. Migrations are forward-only in the binary. The `.down.sql` files are operator references, not automatically executed. A binary rollback after a schema-additive migration is normally safe, but database rollback must be deliberate and tested.
 
+The public beta defaults to signed RADIUS requests and a loopback web bind for Compose. Preserve the intended `HTTP_BIND_IP` when upgrading an existing deployment. Check the effective RADIUS policy in the panel. Enable Message-Authenticator on the FortiGate and verify requests before upgrading a deployment that relied on unsigned PAP.
+
 The original scaffold stored LDAP bind and RADIUS shared secrets in plaintext columns. The upgrade is intentionally non-destructive and leaves those dormant values in place while the new runtime ignores them. Re-enter/rotate each integration secret through the encrypted path, verify it, and only then blank the corresponding legacy column.
+
+## Backup and restore
+
+1. Make a PostgreSQL custom-format dump from the running deployment. For the default Compose database:
+
+   ```sh
+   (umask 077; docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > fortimfa.dump)
+   ```
+
+2. Keep the dump under encrypted backup storage and preserve the original `ENCRYPTION_KEY` in your secret manager. Retain the matching app image/version and deployment configuration, including the proxy, RADIUS settings, and directory CA material. Store credentials separately from the dump.
+3. Rehearse in an isolated Compose project. Configure the matching application version and original encryption key, fresh PostgreSQL and Redis credentials, and alternate web/RADIUS bind ports. Start PostgreSQL and Redis first. Replace the empty target database contents before starting the application:
+
+   ```sh
+   docker compose up -d --wait postgres redis
+   docker compose exec -T postgres sh -c 'pg_restore --exit-on-error --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < fortimfa.dump
+   docker compose up -d --build --wait
+   ```
+
+4. Check `/readyz`, sign in as an administrator, and verify an enrolled test account can authenticate with its existing authenticator. Check that the restored LDAP source can bind, the RADIUS client can authenticate, and policy and audit records are present. Point the staging configuration at test systems or explicitly approved dependencies. Start Redis fresh to clear transient limits and outstanding RADIUS challenges. Rotate the session HMAC key if existing browser sessions should be invalidated.

@@ -1,11 +1,8 @@
 # FortiMFA
 
-FortiMFA is an on-premise TOTP MFA and RADIUS authentication service for FortiGate captive portals and remote-access IPsec VPNs. It provides administrator and self-service web portals, local or LDAP/Active Directory primary authentication, and RFC 6238 TOTP.
+FortiMFA is a self-hosted MFA service for FortiGate. The public beta focuses on captive portal authentication with RADIUS PAP, local or LDAP/Active Directory accounts, and RFC 6238 TOTP. Users enroll their own authenticator through a web portal.
 
-Fortinet removed SSL VPN tunnel mode in FortiOS 7.6.3 and directs customers to IPsec VPN. FortiMFA therefore does not target SSL VPN. Google Authenticator/TOTP is the primary second factor; SMS/Telegram delivery is deliberately postponed.
-
-> [!IMPORTANT]
-> The optional FreeRADIUS profile terminates EAP-TTLS/PAP for the IKEv2 pilot. Production readiness requires a successful test through the target FortiGate and FortiClient, including validation of the EAP server certificate.
+FortiClient IPsec is a pilot. See the [version and authentication matrix](docs/fortigate-integration.md#compatibility) for the observed Windows and macOS results and the remaining IKEv2 tests.
 
 ## Architecture
 
@@ -18,18 +15,16 @@ One Go binary serves:
 
 PostgreSQL stores users, Argon2id administrator/local-user password hashes, AES-256-GCM encrypted MFA/integration secrets, recovery-code hashes, sessions, and audit/authentication events. Redis provides rate limiting. See [architecture](docs/architecture.md) and the [pre-change audit](docs/current-state.md).
 
-## Supported and MVP status
+## Features
 
 - RFC 6238 TOTP: implemented (SHA-1, six digits, 30 seconds, default ±1 window).
 - QR enrollment with confirmation-before-activation: implemented.
 - Recovery codes: ten high-entropy, hash-only, single-use codes; implemented.
 - OTP replay prevention, rate limiting, lockout, encrypted secrets: implemented.
 - Local primary users: implemented and managed in the admin panel.
-- LDAP/AD: configure and verify a source in the admin panel, then register individual AD accounts from **Users**.
-- Classic RADIUS PAP with `password,TOTP`: implemented and protocol-tested.
-- FortiGate captive portal: uses the PAP endpoint. See the [isolated pilot](docs/fortigate-integration.md#captive-portal-pilot).
-- EAP-TTLS/PAP: optional FreeRADIUS gateway with an integration test. Live FortiGate/FortiClient interoperability remains a release gate.
-- SMS/Telegram and MS-CHAPv2: not supported in this MVP.
+- LDAP/AD with a secondary controller, connection testing, bulk user registration, and AD security group mappings to FortiGate groups.
+- Signed RADIUS PAP with separate password and OTP prompts on clients that handle Access-Challenge. One-field PAP remains available for explicitly configured profiles.
+- Role-based administration, audit logs with a configurable IANA time zone, and client IP attribution through a trusted proxy or a signed RADIUS attribute.
 
 ## Quick start with Docker Compose
 
@@ -49,10 +44,14 @@ openssl rand -base64 24
 Set `ENCRYPTION_KEY`, `SESSION_HMAC_KEY`, `POSTGRES_PASSWORD`, and `REDIS_PASSWORD` in `.env`, then:
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build --wait
 curl -fsS http://localhost:8080/readyz
-printf '%s\n' 'choose-a-long-unique-password' | \
-  docker compose run --rm -T app admin create --username admin --password-stdin
+printf 'Initial admin password (at least 12 characters): '
+IFS= read -r -s fortimfa_admin_password
+printf '\n'
+printf '%s\n' "$fortimfa_admin_password" | \
+  docker compose exec -T app fortimfa admin create --username admin --password-stdin
+unset fortimfa_admin_password
 ```
 
 Open `http://localhost:8080/admin/login`.
@@ -72,15 +71,9 @@ There is no default password. The bootstrap CLI reads the first admin password f
 
 If an authenticator is lost, an administrator must reset the user's MFA before the user can enroll again. Regenerating recovery codes requires a fresh code from the active authenticator.
 
-## IPsec target and current RADIUS flow
+## FortiGate captive portal
 
-FortiClient users enter:
-
-```text
-primary-password,123456
-```
-
-FortiGate relays EAP to FreeRADIUS using RADIUS with `Message-Authenticator`. FreeRADIUS terminates EAP-TTLS and proxies the inner PAP request to the Go service over an isolated Docker network. FortiMFA checks the primary password, account state, rate limit, TOTP/recovery code, and replay counter before returning Access-Accept. See the [gateway deployment](docs/deployment.md#eap-ttls-pilot) and [FortiGate integration test plan](docs/fortigate-integration.md).
+Follow the [captive portal pilot](docs/fortigate-integration.md#captive-portal-pilot). Register the actual FortiGate source IP and a dedicated shared secret under **RADIUS / FortiGate**. In the RADIUS policy choose **Password, then OTP** for a compatible captive portal, then verify both prompts with a dedicated AD user.
 
 ## Configuration reference
 
@@ -89,6 +82,8 @@ FortiGate relays EAP to FreeRADIUS using RADIUS with `Message-Authenticator`. Fr
 | `APP_ENV` | `development`, `test`, `staging`, `production` | `development` |
 | `PUBLIC_URL` | External application URL | `http://localhost:8080` |
 | `HTTP_HOST`, `HTTP_PORT` | Web listener | `0.0.0.0`, `8080` |
+| `HTTP_BIND_IP` | Docker host address for the web port | `127.0.0.1` |
+| `HTTP_TRUSTED_PROXIES` | Exact proxy IPs permitted to forward the client IP | none |
 | `POSTGRES_*` | PostgreSQL host, port, credentials, DB, TLS/pool | local defaults |
 | `REDIS_*` | Redis host, port, password, DB/timeouts | local defaults |
 | `ENCRYPTION_KEY` | Required base64 32-byte AES key | none |
@@ -102,7 +97,7 @@ FortiGate relays EAP to FreeRADIUS using RADIUS with `Message-Authenticator`. Fr
 | `RATE_LIMIT_PER_MINUTE` | Per user/IP/source limit | `20` |
 | `RADIUS_ENABLED`, `RADIUS_ADDR` | UDP listener | `true`, `:1812` |
 | `RADIUS_PASSWORD_DELIMITER` | Primary/TOTP separator | `,` |
-| `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` | Require an authenticated PAP request; enable for an EAP-only deployment | `false` |
+| `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` | Require a valid Message-Authenticator on incoming RADIUS packets | `true` |
 | `RADIUS_CHALLENGE` | Password followed by a separate RADIUS OTP challenge for a compatible captive portal | `false` |
 | `RADIUS_REQUIRE_DIRECTORY` | Restrict RADIUS primary authentication to LDAP/AD-backed accounts | `false` |
 | `LOG_LEVEL` | JSON log threshold | `info` |
@@ -123,9 +118,21 @@ make check
 
 This runs formatting, vet, race-enabled unit tests, and a build. CI also runs PostgreSQL/Redis integration tests, `govulncheck`, a container build, and the isolated `./scripts/test-eap.sh` integration test.
 
+## Donate
+
+Support FortiMFA with Bitcoin (BTC) on the Bitcoin mainnet.
+
+`bc1qtx7e0nkcx9y0m4a07u90n06m3fguasaxmmu5kl`
+
+<img src="internal/transport/http/static/donate-btc.png" width="180" height="180" alt="QR code for the FortiMFA Bitcoin donation address">
+
+## License
+
+FortiMFA is available under the [Apache License 2.0](LICENSE).
+
 ## Roadmap
 
-The next P0 milestone is validating IKEv2 with the target FortiOS/FortiClient pair and verifying the pilot with a dedicated AD user. See [roadmap](docs/roadmap.md).
+See the [roadmap](docs/roadmap.md) for IKEv2 acceptance and production hardening.
 
 ## Vendor references
 

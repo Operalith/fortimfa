@@ -66,7 +66,23 @@
 </a>
 {{end}}
 
-{{define "foot"}}<footer class="app-footer">{{template "github-badge" .}}</footer></main></div></body></html>{{end}}
+{{define "foot"}}
+    <footer class="app-footer">
+      {{if eq .Actor.Type "admin"}}
+      <details class="donate">
+        <summary>Donate</summary>
+        <p>Bitcoin (BTC) · Bitcoin mainnet</p>
+        <code>bc1qtx7e0nkcx9y0m4a07u90n06m3fguasaxmmu5kl</code>
+        <img src="/static/donate-btc.png" alt="QR code for the FortiMFA Bitcoin donation address" width="180" height="180" loading="lazy">
+      </details>
+      {{end}}
+      {{template "github-badge" .}}
+    </footer>
+  </main>
+</div>
+</body>
+</html>
+{{end}}
 
 {{define "message"}}
 {{if .Error}}<div class="alert error" role="alert">{{.Error}}</div>{{end}}

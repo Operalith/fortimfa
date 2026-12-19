@@ -2,9 +2,7 @@
 
 ## Support status
 
-FortiMFA does not have a production-supported release yet. The web, TOTP, recovery, storage, LDAP verification core, and classic RADIUS PAP path are development-MVP components. FortiClient IKEv2/EAP interoperability is a documented P0 gap.
-
-Do not deploy the current build as the authentication service for a production IPsec VPN user group.
+The public beta covers FortiGate captive portal authentication with signed RADIUS PAP. Evaluate it on an isolated pilot policy with a dedicated test group. FortiClient IPsec compatibility is limited to the evidence listed in the [compatibility matrix](docs/fortigate-integration.md#compatibility). Production-supported releases require live appliance acceptance and an operator-verified restore.
 
 ## Reporting a vulnerability
 

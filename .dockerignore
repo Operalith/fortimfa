@@ -16,3 +16,4 @@ fortimfa
 !cmd/fortimfa/**
 coverage.out
 *.log
+*.dump

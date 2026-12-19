@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/md5"
 	"flag"
 	"fmt"
 	"log"
@@ -13,6 +15,7 @@ import (
 
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2865"
+	"layeh.com/radius/rfc2869"
 )
 
 func main() {
@@ -30,6 +33,18 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := rfc2865.UserPassword_SetString(packet, password); err != nil {
+		log.Fatal(err)
+	}
+	if err := rfc2869.MessageAuthenticator_Set(packet, make([]byte, md5.Size)); err != nil {
+		log.Fatal(err)
+	}
+	wire, err := packet.MarshalBinary()
+	if err != nil {
+		log.Fatal(err)
+	}
+	mac := hmac.New(md5.New, packet.Secret)
+	mac.Write(wire)
+	if err := rfc2869.MessageAuthenticator_Set(packet, mac.Sum(nil)); err != nil {
 		log.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

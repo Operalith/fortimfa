@@ -186,7 +186,12 @@ td small:empty { display: none; }
 tbody tr:hover { background: #f7fafb; }
 .empty { padding: 26px; text-align: center; color: var(--muted); }
 
-.app-footer { display: flex; justify-content: flex-end; padding-top: 20px; border-top: 1px solid var(--border); }
+.app-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 12px; padding-top: 20px; border-top: 1px solid var(--border); }
+.donate { max-width: 100%; }
+.donate summary { cursor: pointer; color: var(--brand); padding: 6px 0; }
+.donate p { margin: 8px 0; }
+.donate code { overflow-wrap: anywhere; }
+.donate img { display: block; margin-top: 12px; max-width: 100%; height: auto; }
 .github-badge {
   display: inline-flex;
   align-items: center;

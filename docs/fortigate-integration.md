@@ -1,8 +1,16 @@
 # FortiGate RADIUS integration
 
-## Product direction
+## Compatibility
 
-FortiMFA supports two integration paths: captive portal with RADIUS PAP, and a remote-access IKEv2 pilot with EAP-TTLS/PAP. Fortinet removed SSL VPN tunnel mode in FortiOS 7.6.3 and directs deployments to migrate to standards-based IPsec VPN.
+| Integration | Evidence and release scope |
+| --- | --- |
+| FortiGate captive portal, signed RADIUS PAP | Public beta target. Validate the password and OTP screens and group enforcement on the target FortiOS build. |
+| IPsec IKEv1/XAuth, FortiOS 7.2.14, Windows FortiClient VPN-only 7.4.3 | Operator-confirmed pilot login with a separate OTP prompt. |
+| IPsec IKEv1/XAuth, FortiOS 7.2.14, macOS FortiClient | Operator-confirmed separate OTP prompt on the pilot. |
+| IPsec IKEv1/XAuth, Windows FortiClient VPN 7.4.2.1737 | The password field cleared at the MFA step and blocked submission on the tested client. |
+| IPsec IKEv2, EAP-TTLS/PAP | Protocol integration tests pass. Live FortiGate and FortiClient acceptance is pending. |
+
+Fortinet documents an IPsec/RADIUS MFA password-field fix in Windows 7.4.3 (bug 1099714). The full Windows 7.4.4 client removed IKEv1. Treat IKEv1 results as pilot compatibility for existing deployments. For new remote-access deployments, use the [IKEv2 acceptance gate](#live-ikev2-acceptance-gate). [7.4.3 resolved issues](https://docs.fortinet.com/document/forticlient/7.4.3/windows-release-notes/022791/resolved-issues) · [7.4.4 special notices](https://docs.fortinet.com/document/forticlient/7.4.4/windows-release-notes/683433/special-notices)
 
 Vendor references:
 
@@ -15,7 +23,7 @@ Vendor references:
 1. Use a protected, stable FortiMFA endpoint. Set `RADIUS_CLASSIC_BIND_IP` to its private address, `RADIUS_CLASSIC_PORT` to the chosen UDP port (default `18120`), `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR=true`, and `RADIUS_REQUIRE_DIRECTORY=true` for an AD-only pilot. Leave `RADIUS_PILOT_USERNAME` empty to test multiple registered AD users, or set it to one designated short username. Allow that UDP port only from the actual FortiGate source address. Confirm the deployment preserves that address through the container port mapping.
 2. Register that exact source IP as a RADIUS client in FortiMFA with a dedicated random shared secret. Create a dedicated RADIUS server in the target FortiGate VDOM with the address, port and shared secret. Set **Authentication Method** to **PAP**. On the firewall, use `source-ip` to pin the outbound address when needed. If the device exposes `require-message-authenticator`, leave it enabled. Verify the FortiGate sends signed requests before using the endpoint for the pilot.
 3. Create a pilot FortiGate user group with only the new RADIUS server. Leave **Include in every user group** off. Scope the test to a dedicated client/source and a limited destination. Keep the existing captive portal and user groups in place. If the captive portal is configured on the interface itself, a separate test interface or VLAN may be needed because its authentication settings apply to the interface.
-4. Register the designated users in **Users** and have each activate MFA in the self-service portal. To test a two-screen login, set `RADIUS_CHALLENGE=true` on a dedicated, signed-PAP listener. Open the **HTTPS** captive portal from the test client and enter the username and primary password. FortiMFA sends an Access-Challenge after successful primary authentication. A compatible portal asks for the OTP and returns the original RADIUS `State`. The user enters only the OTP on that screen. Verify this rendering on the target FortiOS build. Test valid OTP, invalid OTP, and replay in separate sessions, and verify access to only the test destination.
+4. Register the designated users in **Users** and have each activate MFA in the self-service portal. In **RADIUS / FortiGate → Edit RADIUS policy**, choose **Password, then OTP** on the dedicated, signed-PAP listener. Open the **HTTPS** captive portal from the test client and enter the username and primary password. FortiMFA sends an Access-Challenge after successful primary authentication. A compatible portal asks for the OTP and returns the original RADIUS `State`. The user enters only the OTP on that screen. Verify this rendering on the target FortiOS build. Test valid OTP, invalid OTP, and replay in separate sessions, and verify access to only the test destination.
 5. Remove the pilot's policy or test interface attachment before removing the pilot group/server. Avoid changing the appliance-wide portal certificate, authentication settings, the existing production policy order or the existing LDAP profile during the pilot.
 
 Challenge state expires after two minutes and is consumed on the first attempt. Restart login after entering an incorrect code. The FortiGate **Test User Credentials** dialog is a connectivity and credential tool, separate from the captive portal UI. Leave `RADIUS_CHALLENGE=false` for combined `primary-password,TOTP` or the current IKEv2/EAP gateway.

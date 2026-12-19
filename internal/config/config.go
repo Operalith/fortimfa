@@ -135,7 +135,7 @@ func Load() (Config, error) {
 			Enabled:                     getEnvAsBool("RADIUS_ENABLED", true),
 			Address:                     getEnv("RADIUS_ADDR", ":1812"),
 			PasswordDelimiter:           getEnv("RADIUS_PASSWORD_DELIMITER", ","),
-			RequireMessageAuthenticator: getEnvAsBool("RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR", false),
+			RequireMessageAuthenticator: getEnvAsBool("RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR", true),
 			Challenge:                   getEnvAsBool("RADIUS_CHALLENGE", false),
 			RequireDirectory:            getEnvAsBool("RADIUS_REQUIRE_DIRECTORY", false),
 			PilotUsername:               strings.TrimSpace(os.Getenv("RADIUS_PILOT_USERNAME")),

@@ -12,4 +12,5 @@ coverage.out
 /fortimfa
 /server
 *.log
+*.dump
 .DS_Store
